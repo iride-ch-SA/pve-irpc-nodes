@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# claude-remote/uninstall — removes the command, the man page, /etc/default/claude-remote and the
+# banner block from /root/.bashrc, with backup. Refuses while claude-remote is running.
+# Called by pin: pin uninstall claude-remote [--dry-run] [--yes]
+# Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=claude-remote/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+[ $# -eq 0 ] || { err "unknown option for claude-remote uninstall: $1"; exit 2; }
+require_root || exit 2
+
+if unit_active; then
+    err "claude-remote is running: stop it first with 'claude-remote stop'"
+    err "(stopping it from a Claude session that runs inside it ends that session)"
+    exit 2
+fi
+
+present=""
+for f in "$SCRIPT_DST" "$MAN_DST" "$DEFAULTS"; do
+    [ -e "$f" ] && present="$present $f"
+done
+block=0
+bashrc_has_block && block=1
+
+if [ -z "$present" ] && [ "$block" -eq 0 ]; then
+    log "claude-remote not installed: no changes"
+    exit 0
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for f in $present; do echo "--- removing $f"; done
+if [ "$block" -eq 1 ]; then
+    bashrc_without_block "$work/bashrc"
+    show_diff "$BASHRC" "$work/bashrc" || true
+fi
+if [ "$PIN_DRY_RUN" = "1" ]; then
+    echo "[dry-run] no changes made"
+    exit 0
+fi
+confirm "Proceed with the removal?" || { log "removal cancelled"; exit 3; }
+
+for f in $present; do
+    backup_file "$f"
+    rm -f "$f"
+    log "removed $f"
+done
+if [ "$block" -eq 1 ]; then
+    backup_file "$BASHRC"
+    replace_file "$BASHRC" "$work/bashrc"
+fi
+if [ -z "$S" ] && command -v mandb >/dev/null 2>&1; then
+    mandb -q 2>/dev/null || true
+fi
+log "claude-remote removed, backup in $PIN_BACKUP_DIR"

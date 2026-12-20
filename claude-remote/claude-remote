@@ -1,0 +1,75 @@
+#!/bin/bash
+# claude-remote — persistent Claude Code Remote Control on a Proxmox VE node.
+# Runs `claude remote-control` in a transient systemd unit (no unit file installed, not restarted
+# at boot) inside a dtach terminal, so that it survives closing the Proxmox VE web shell.
+# Usage: claude-remote start|stop|restart|status|attach|help   (man claude-remote)
+# Installed by pin (pve-irpc-nodes, tool claude-remote).
+set -euo pipefail
+
+# Defaults; /etc/default/claude-remote may override them.
+CLAUDE_REMOTE_WORKDIR=/root/claude
+CLAUDE_REMOTE_BIN=/root/.local/bin/claude
+CLAUDE_REMOTE_DETACH_KEY='^Q'
+# shellcheck source=/dev/null
+[ -r /etc/default/claude-remote ] && . /etc/default/claude-remote
+
+UNIT=claude-remote
+SOCK=/run/claude-remote.sock
+
+start() {
+    local others
+    if systemctl is-active --quiet "$UNIT"; then
+        echo "claude-remote is already running. To see it: claude-remote attach"
+        return 0
+    fi
+    others=$(pgrep -af '(^|/)claude (remote|remote-control|rc)( |$)' || true)
+    if [ -n "$others" ]; then
+        echo "A 'claude remote' is already running outside claude-remote (e.g. in the web shell):"
+        echo "$others"
+        echo "Stop it first (Ctrl+C in its shell, or kill <PID>): a folder can be served by one Remote Control only."
+        return 1
+    fi
+    [ -x "$CLAUDE_REMOTE_BIN" ] || { echo "Claude Code not found: $CLAUDE_REMOTE_BIN (see /etc/default/claude-remote)"; return 1; }
+    [ -d "$CLAUDE_REMOTE_WORKDIR" ] || { echo "Working folder not found: $CLAUDE_REMOTE_WORKDIR"; return 1; }
+    systemctl reset-failed "$UNIT" 2>/dev/null || true
+    rm -f "$SOCK"
+    systemd-run --quiet --unit="$UNIT" --description="Claude Code Remote Control" --collect \
+        -p WorkingDirectory="$CLAUDE_REMOTE_WORKDIR" -p KillMode=control-group -p TimeoutStopSec=20 \
+        -E HOME=/root -E TERM=xterm-256color -E LANG="${LANG:-C.UTF-8}" \
+        -E PATH="$(dirname "$CLAUDE_REMOTE_BIN"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+        /usr/bin/dtach -N "$SOCK" -z -r winch "$CLAUDE_REMOTE_BIN" remote-control
+    sleep 2
+    if systemctl is-active --quiet "$UNIT"; then
+        echo "claude-remote started. Connect from claude.ai/code or the Claude app."
+        echo "To see its terminal: claude-remote attach (detach with Ctrl+${CLAUDE_REMOTE_DETACH_KEY#^})"
+    else
+        echo "Start failed. Claude's message does not reach the journal: run once"
+        echo "'cd $CLAUDE_REMOTE_WORKDIR && $CLAUDE_REMOTE_BIN remote-control' in the foreground to read it"
+        echo "(e.g. folder not trusted, login expired)."
+        journalctl -u "$UNIT" -n 5 --no-pager || true
+        return 1
+    fi
+}
+
+stop() {
+    if systemctl is-active --quiet "$UNIT"; then
+        systemctl stop "$UNIT"
+        echo "claude-remote stopped."
+    else
+        echo "claude-remote is not running."
+    fi
+    rm -f "$SOCK"
+}
+
+case "${1:-status}" in
+    start)   start ;;
+    stop)    stop ;;
+    restart) stop; start ;;
+    status)  systemctl status "$UNIT" --no-pager 2>/dev/null || echo "claude-remote is not running." ;;
+    attach)
+        [ -S "$SOCK" ] || { echo "claude-remote is not running."; exit 1; }
+        echo "Detach with Ctrl+${CLAUDE_REMOTE_DETACH_KEY#^} (the process keeps running)."; sleep 1
+        exec /usr/bin/dtach -a "$SOCK" -e "$CLAUDE_REMOTE_DETACH_KEY" -z -r winch ;;
+    help|-h|--help) exec man claude-remote ;;
+    *) echo "Usage: claude-remote start|stop|restart|status|attach|help — details: man claude-remote"; exit 2 ;;
+esac

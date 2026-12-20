@@ -1,0 +1,10 @@
+# >>> claude-remote: state shown when an interactive shell opens (man claude-remote) >>>
+if [[ $- == *i* ]] && [ -x /usr/local/sbin/claude-remote ]; then
+    if systemctl is-active --quiet claude-remote; then
+        printf '\033[1;32mclaude-remote: running\033[0m since %s — details: man claude-remote\n' \
+            "$(systemctl show -p ActiveEnterTimestamp --value claude-remote | cut -d' ' -f2,3)"
+    else
+        printf '\033[1;33mclaude-remote: not running\033[0m — start: claude-remote start — details: man claude-remote\n'
+    fi
+fi
+# <<< claude-remote <<<

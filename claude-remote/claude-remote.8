@@ -1,0 +1,136 @@
+.\" claude-remote(8) — pve-irpc-nodes, tool claude-remote
+.TH CLAUDE-REMOTE 8 "2026-12-20" "pve-irpc-nodes" "Proxmox VE node administration"
+.SH NAME
+claude-remote \- persistent Claude Code Remote Control on a Proxmox VE node
+.SH SYNOPSIS
+.B claude-remote
+.RB [ start | stop | restart | status | attach | help ]
+.SH DESCRIPTION
+.B claude-remote
+runs
+.B claude remote-control
+in the working folder (default
+.IR /root/claude )
+so that it keeps running after the Proxmox VE web shell is closed or the page
+is changed. Sessions are used from
+.I https://claude.ai/code
+or the Claude app.
+.PP
+The process runs in a transient systemd unit
+.RB ( claude-remote.service ,
+in
+.IR system.slice )
+inside a
+.BR dtach (1)
+virtual terminal, detached from the login session of the web shell.
+Without arguments it is the same as
+.BR status .
+.SH COMMANDS
+.TP
+.B start
+Starts Remote Control. Refuses to start if a
+.B claude remote
+(or
+.BR remote-control ,
+.BR rc )
+started by hand is running, for example in the web shell: a folder can be
+served by one Remote Control only.
+.TP
+.B stop
+Stops Remote Control and every Claude session running through it on this node.
+.TP
+.B restart
+.B stop
+followed by
+.BR start .
+Needed after a Claude Code update.
+.TP
+.B status
+Shows the state of the systemd unit.
+.TP
+.B attach
+Connects the current terminal to the Remote Control terminal, to read messages
+or answer prompts (login, folder trust).
+To detach without stopping the process:
+.B Ctrl+Q
+(configurable). While attached, that key does not reach Claude.
+.TP
+.B help
+Shows this page.
+.SH BEHAVIOUR
+.IP \(bu 2
+The unit is transient: no unit file is installed and nothing restarts it.
+After a node reboot Remote Control is not running: run
+.BR "claude-remote start" .
+.IP \(bu 2
+Stopping Remote Control from a Claude session running inside it also ends
+that session.
+.IP \(bu 2
+Claude's output goes to the dtach terminal, not to the journal.
+.IP \(bu 2
+If installed with the banner, every interactive root shell shows one line
+with the state of claude-remote
+.RI ( /root/.bashrc ).
+.SH CONFIGURATION
+.I /etc/default/claude-remote
+(optional, read with
+.BR source )
+may set:
+.TP
+.B CLAUDE_REMOTE_WORKDIR
+working folder (default
+.IR /root/claude );
+the folder must be trusted by Claude Code.
+.TP
+.B CLAUDE_REMOTE_BIN
+path of the Claude Code executable (default
+.IR /root/.local/bin/claude ).
+.TP
+.B CLAUDE_REMOTE_DETACH_KEY
+detach key for
+.BR attach ,
+in
+.BR dtach (1)
+notation (default
+.BR ^Q ).
+.SH FILES
+.TP
+.I /usr/local/sbin/claude-remote
+The script.
+.TP
+.I /run/claude-remote.sock
+dtach socket, present only while Remote Control is running.
+.TP
+.I /etc/default/claude-remote
+Optional configuration.
+.SH DIAGNOSTICS
+.TP
+.B "Start failed"
+Read the message by running
+.B "claude remote-control"
+in the foreground from the working folder (folder not trusted, login expired,
+instance already running), stop it with Ctrl+C, then
+.BR "claude-remote start" .
+.TP
+.B "No session visible in claude.ai/code"
+.B claude-remote attach
+to look for pending prompts.
+.TP
+.B "Unit in failed state"
+.B "journalctl -u claude-remote"
+shows only the dtach result; proceed as for a failed start.
+.SH EXAMPLES
+.nf
+claude-remote start
+claude-remote attach      # Ctrl+Q to detach
+claude-remote stop
+.fi
+.SH INSTALLATION
+Installed, checked and removed with
+.BR "pin install|status|uninstall claude-remote"
+(repository pve-irpc-nodes).
+.SH SEE ALSO
+.BR claude (1),
+.BR dtach (1),
+.BR systemd-run (1),
+.BR systemctl (1)

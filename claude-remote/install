@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# claude-remote/install — installs the claude-remote command, its man page, the optional
+# /etc/default/claude-remote and the state banner in /root/.bashrc.
+# Called by pin: pin install claude-remote [--dry-run] [--yes] [--no-banner]
+#                                          [--workdir <dir>] [--claude-bin <path>]
+# Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=claude-remote/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+banner=1 workdir="" claude_bin=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --no-banner) banner=0; shift ;;
+        --workdir) workdir=${2:-}; [ -n "$workdir" ] || { err "--workdir without a value"; exit 2; }; shift 2 ;;
+        --workdir=*) workdir=${1#--workdir=}; shift ;;
+        --claude-bin) claude_bin=${2:-}; [ -n "$claude_bin" ] || { err "--claude-bin without a value"; exit 2; }; shift 2 ;;
+        --claude-bin=*) claude_bin=${1#--claude-bin=}; shift ;;
+        *) err "unknown option for claude-remote install: $1"; exit 2 ;;
+    esac
+done
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# 1. Preconditions.
+require_root || exit 2
+if [ -z "$S" ]; then
+    fail=0
+    [ -x /usr/bin/dtach ] || { err "/usr/bin/dtach missing (dependency of pve-manager)"; fail=1; }
+    command -v systemd-run >/dev/null 2>&1 || { err "systemd-run missing"; fail=1; }
+    command -v man >/dev/null 2>&1 || warn "man not installed: the man page is installed but cannot be read"
+    [ "$fail" -eq 0 ] || exit 2
+    bin=${claude_bin:-/root/.local/bin/claude}
+    [ -x "$bin" ] || warn "Claude Code not found at $bin: install it before 'claude-remote start'"
+    dir=${workdir:-/root/claude}
+    [ -d "$dir" ] || warn "working folder $dir does not exist: create it before 'claude-remote start'"
+fi
+
+# 2. Proposed state.
+changes=0
+check_change() { # check_change current proposed: shows the diff, counts the change
+    if ! show_diff "$1" "$2"; then changes=$((changes + 1)); fi
+}
+check_change "$SCRIPT_DST" "$SCRIPT_SRC"
+check_change "$MAN_DST" "$MAN_SRC"
+
+if [ -n "$workdir" ] || [ -n "$claude_bin" ]; then
+    {
+        echo "# /etc/default/claude-remote — written by pin install claude-remote. Read with source."
+        [ -z "$workdir" ] || printf 'CLAUDE_REMOTE_WORKDIR=%q\n' "$workdir"
+        [ -z "$claude_bin" ] || printf 'CLAUDE_REMOTE_BIN=%q\n' "$claude_bin"
+    } > "$work/defaults"
+    check_change "$DEFAULTS" "$work/defaults"
+    want_defaults=1
+else
+    want_defaults=0
+    [ ! -e "$DEFAULTS" ] || log "$DEFAULTS exists and is kept (no --workdir or --claude-bin given)"
+fi
+
+if [ "$banner" -eq 1 ]; then
+    bashrc_with_block "$work/bashrc"
+else
+    bashrc_without_block "$work/bashrc"
+fi
+if [ -f "$BASHRC" ] || [ "$banner" -eq 1 ]; then
+    check_change "$BASHRC" "$work/bashrc"
+fi
+
+if [ "$changes" -eq 0 ]; then
+    log "claude-remote already installed as proposed: no changes"
+    exit 0
+fi
+if [ "$PIN_DRY_RUN" = "1" ]; then
+    echo "[dry-run] no changes made"
+    exit 0
+fi
+confirm "Proceed with the installation?" || { log "installation cancelled"; exit 3; }
+
+# 3. Installation.
+for f in "$SCRIPT_DST" "$MAN_DST" "$BASHRC"; do
+    [ -e "$f" ] && backup_file "$f"
+done
+[ "$want_defaults" -eq 0 ] || backup_file "$DEFAULTS"
+
+install_file "$SCRIPT_SRC" "$SCRIPT_DST" 0755
+install_file "$MAN_SRC" "$MAN_DST" 0644
+[ "$want_defaults" -eq 0 ] || install_file "$work/defaults" "$DEFAULTS" 0644
+if [ -f "$BASHRC" ]; then
+    cmp -s "$BASHRC" "$work/bashrc" || replace_file "$BASHRC" "$work/bashrc"
+elif [ "$banner" -eq 1 ]; then
+    install_file "$work/bashrc" "$BASHRC" 0644
+fi
+if [ -z "$S" ] && command -v mandb >/dev/null 2>&1; then
+    mandb -q 2>/dev/null || true
+fi
+if unit_active; then
+    log "claude-remote is running: the running instance is not affected"
+fi
+log "claude-remote installed, backup in $PIN_BACKUP_DIR"

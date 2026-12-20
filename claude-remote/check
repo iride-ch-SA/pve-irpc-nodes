@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# claude-remote/check — state of the claude-remote installation.
+# Codes: 0 installed and consistent, 1 not installed, 2 installed but diverging.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=claude-remote/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+present=0 diverging=0
+
+# file_line label destination source mode
+file_line() {
+    local label=$1 dst=$2 src=$3 mode=$4
+    if [ ! -e "$dst" ]; then
+        echo "missing  $label $dst"
+        diverging=1
+    elif ! cmp -s "$dst" "$src"; then
+        echo "differs  $label $dst (content differs from the repository)"
+        present=1 diverging=1
+    elif [ "$(file_mode "$dst")" != "$mode" ]; then
+        echo "differs  $label $dst (mode $(file_mode "$dst"), expected $mode)"
+        present=1 diverging=1
+    else
+        echo "ok       $label $dst"
+        present=1
+    fi
+}
+
+file_line script "$SCRIPT_DST" "$SCRIPT_SRC" 0755
+file_line man "$MAN_DST" "$MAN_SRC" 0644
+
+if bashrc_has_block; then
+    present=1
+    work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+    bashrc_with_block "$work/bashrc"
+    if cmp -s "$BASHRC" "$work/bashrc"; then
+        echo "ok       banner in $BASHRC"
+    else
+        echo "differs  banner in $BASHRC (block differs from the repository or is not the last one)"
+        diverging=1
+    fi
+elif state_option --no-banner; then
+    echo "ok       banner not installed (--no-banner)"
+else
+    echo "missing  banner in $BASHRC"
+    diverging=1
+fi
+
+if [ -e "$DEFAULTS" ]; then
+    echo "info     configuration $DEFAULTS present"
+fi
+if [ -z "$S" ]; then
+    [ -x /usr/bin/dtach ] || { echo "missing  /usr/bin/dtach"; diverging=1; }
+    bin=/root/.local/bin/claude
+    # shellcheck source=/dev/null
+    [ ! -r "$DEFAULTS" ] || bin=$(CLAUDE_REMOTE_BIN=$bin; . "$DEFAULTS"; echo "$CLAUDE_REMOTE_BIN")
+    if [ -x "$bin" ]; then echo "info     Claude Code $bin present"; else echo "info     Claude Code $bin not found"; fi
+    if unit_active; then echo "info     claude-remote running"; else echo "info     claude-remote not running"; fi
+fi
+
+[ "$present" -eq 1 ] || exit 1
+[ "$diverging" -eq 0 ] || exit 2
+exit 0

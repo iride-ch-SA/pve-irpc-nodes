@@ -1,0 +1,62 @@
+# claude-remote/common.sh — paths and functions shared by install, check and uninstall.
+# Read with source after lib/common.sh.
+# shellcheck shell=bash
+# shellcheck disable=SC2034 # variables used by the scripts that load this file
+
+S="$PIN_SYSROOT"
+SCRIPT_SRC="$PIN_TOOL_DIR/claude-remote"
+MAN_SRC="$PIN_TOOL_DIR/claude-remote.8"
+BLOCK_SRC="$PIN_TOOL_DIR/bashrc-block"
+
+SCRIPT_DST="$S/usr/local/sbin/claude-remote"
+MAN_DST="$S/usr/local/share/man/man8/claude-remote.8"
+DEFAULTS="$S/etc/default/claude-remote"
+BASHRC="$S/root/.bashrc"
+
+BLOCK_BEGIN='^# >>> claude-remote'
+BLOCK_END='^# <<< claude-remote'
+UNIT=claude-remote
+
+# bashrc_has_block: 0 if /root/.bashrc contains the claude-remote block.
+bashrc_has_block() {
+    [ -f "$BASHRC" ] && grep -q "$BLOCK_BEGIN" "$BASHRC"
+}
+
+# bashrc_without_block out: /root/.bashrc without the claude-remote block (and the blank line
+# before it, if any) into out.
+bashrc_without_block() {
+    local out=$1
+    if [ ! -f "$BASHRC" ]; then
+        : > "$out"
+        return 0
+    fi
+    awk -v b="$BLOCK_BEGIN" -v e="$BLOCK_END" '
+        $0 ~ b { skip = 1; if (pending) pending = 0; next }
+        skip && $0 ~ e { skip = 0; next }
+        skip { next }
+        { if (pending) print ""; pending = 0 }
+        /^$/ { pending = 1; next }
+        { print }
+        END { if (pending && !skip) print "" }
+    ' "$BASHRC" > "$out"
+}
+
+# bashrc_with_block out: /root/.bashrc with the current block appended once, into out.
+bashrc_with_block() {
+    local out=$1
+    bashrc_without_block "$out"
+    [ ! -s "$out" ] || [ -z "$(tail -c1 "$out")" ] || echo >> "$out"
+    [ ! -s "$out" ] || echo >> "$out"
+    cat "$BLOCK_SRC" >> "$out"
+}
+
+# unit_active: 0 if the transient unit is running (always 1 in a sandbox).
+unit_active() {
+    [ -z "$S" ] && systemctl is-active --quiet "$UNIT"
+}
+
+# state_option name: 0 if pin recorded the option at installation.
+state_option() {
+    [ -f "${PIN_STATE_FILE:-/nonexistent}" ] &&
+        grep -q -- "^options=.*$1\( \|$\)" "$PIN_STATE_FILE"
+}
