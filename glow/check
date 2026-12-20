@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# glow/check — state of the glow package.
+# Codes: 0 installed and consistent, 1 not installed, 2 installed but diverging.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=glow/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+status=$(pkg_status)
+version=$(pkg_version)
+
+case "$status" in
+    ii)
+        echo "ok       package $PKG $version installed"
+        if [ -z "$S" ]; then
+            if command -v glow >/dev/null 2>&1; then
+                echo "ok       $(command -v glow)"
+            else
+                echo "missing  glow executable not in PATH"
+                exit 2
+            fi
+            candidate=$(pkg_candidate)
+            [ -z "$candidate" ] || [ "$candidate" = "$version" ] ||
+                echo "info     APT candidate $candidate (update with apt full-upgrade)"
+        fi
+        exit 0 ;;
+    "" | un | rc)
+        echo "missing  package $PKG"
+        exit 1 ;;
+    *)
+        echo "differs  package $PKG in dpkg state $status"
+        exit 2 ;;
+esac

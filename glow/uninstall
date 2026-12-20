@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# glow/uninstall — removes the Debian package glow (purge). Refuses if APT would remove anything else.
+# Called by pin: pin uninstall glow [--dry-run] [--yes]
+# Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=glow/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+[ $# -eq 0 ] || { err "unknown option for glow uninstall: $1"; exit 2; }
+require_root || exit 2
+
+if [ -z "$(pkg_status)" ]; then
+    log "$PKG not installed: no changes"
+    exit 0
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+echo "--- APT plan"
+rc=0
+apt_plan remove "$work/plan" || rc=$?
+[ "$rc" -eq 0 ] || exit "$rc"
+
+if [ "$PIN_DRY_RUN" = "1" ]; then
+    echo "[dry-run] no changes made"
+    exit 0
+fi
+confirm "Remove $PKG?" || { log "removal cancelled"; exit 3; }
+
+if [ -n "$S" ]; then
+    rm -f "$SANDBOX_MARK"
+else
+    DEBIAN_FRONTEND=noninteractive apt-get purge -y "$PKG"
+fi
+log "$PKG removed (user files such as ~/.config/glow are not touched)"

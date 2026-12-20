@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# glow/install — installs the Debian package glow, without recommended packages.
+# Called by pin: pin install glow [--dry-run] [--yes] [--update-lists]
+# Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=glow/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+update_lists=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --update-lists) update_lists=1; shift ;;
+        *) err "unknown option for glow install: $1"; exit 2 ;;
+    esac
+done
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+require_root || exit 2
+
+installed=$(pkg_version)
+if [ -n "$installed" ]; then
+    log "$PKG $installed already installed: no changes"
+    exit 0
+fi
+
+# APT lists: refreshed only on request. apt-get update may fail because of the pve-enterprise
+# repository without a subscription even when the Debian repositories answer: the error is
+# tolerated, what counts is the candidate afterwards.
+if [ "$update_lists" -eq 1 ] && [ -z "$S" ]; then
+    if [ "$PIN_DRY_RUN" = "1" ]; then
+        echo "[dry-run] apt-get update"
+    else
+        apt-get update || warn "apt-get update ended with an error: continuing with the lists available"
+    fi
+fi
+
+candidate=$(pkg_candidate)
+if [ -z "$candidate" ]; then
+    err "no installation candidate for $PKG: rerun with --update-lists, or check the Debian repositories"
+    exit 2
+fi
+
+echo "--- APT plan for $PKG $candidate"
+rc=0
+apt_plan install "$work/plan" || rc=$?
+[ "$rc" -eq 0 ] || exit "$rc"
+
+if [ "$PIN_DRY_RUN" = "1" ]; then
+    echo "[dry-run] no changes made"
+    exit 0
+fi
+confirm "Install $PKG $candidate?" || { log "installation cancelled"; exit 3; }
+
+if [ -n "$S" ]; then
+    mkdir -p "$(dirname "$SANDBOX_MARK")"
+    echo "$candidate" > "$SANDBOX_MARK"
+else
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$PKG"
+fi
+installed=$(pkg_version)
+[ -n "$installed" ] || { err "$PKG not installed after apt-get"; exit 1; }
+log "$PKG $installed installed"
