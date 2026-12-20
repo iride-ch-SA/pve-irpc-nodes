@@ -12,7 +12,7 @@ checked, updated and removed with the same command, `pin`, following the model o
 | Tool | Problem | Status |
 |---|---|---|
 | [`claude-remote`](claude-remote/README.md) | `claude remote-control` started from the Proxmox VE web shell stops as soon as the page is closed or changed | Tested on a PVE 9.3 node, 2026-12-20: sandbox cycle, bootstrap and `pin install` on the node, transient unit |
-| [`glow`](glow/README.md) | Markdown files are hard to read in the web shell with `cat` or `less` | Sandbox cycle and dry-run on a PVE 9.3 node, 2026-12-20; real installation not yet tested |
+| [`glow`](glow/README.md) | Markdown files are hard to read in the web shell with `cat` or `less` | Installed with `pin` on a PVE 9.3 node, 2026-12-20; rendering in the web shell working |
 
 ## Installing on a node: `pin`
 
