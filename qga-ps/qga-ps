@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# qga-ps — runs a PowerShell script inside a Windows VM through the QEMU guest agent.
+# No network path between node and guest is used: the agent's virtio-serial channel only.
+# Usage: see qga-ps --help.
+set -euo pipefail
+
+QGA_PS_VERSION="0.1.0"
+TAG="qga-ps"
+
+usage() {
+    cat <<'USAGE'
+Usage: qga-ps [options] <vmid> -c '<PowerShell command>'
+       qga-ps [options] <vmid> -f <script.ps1>
+       qga-ps [options] <vmid> < script.ps1
+       qga-ps --status <pid> <vmid>
+
+Runs PowerShell (powershell.exe) inside a Windows VM through the QEMU guest agent, as LocalSystem,
+without a network connection. The script is sent base64-encoded on standard input (at most about
+750 KiB), output is returned as UTF-8 text.
+
+Options:
+  -c, --command <text>   PowerShell code to run
+  -f, --file <path>      PowerShell script to run ('-' for standard input)
+  -t, --timeout <s>      seconds to wait for the end (default 300, 0 = no limit); when reached
+                         the process keeps running in the guest and its pid is printed
+  -w, --width <cols>     width used to format objects as text (default 200)
+      --status <pid>     fetch the result of a process started earlier (once: the guest agent
+                         forgets it after reporting its end)
+  -q, --quiet            no progress messages on standard error
+  -h, --help             this help
+  -V, --version          version
+
+Streams: output and Write-Host to standard output; errors, warnings, verbose and debug messages to
+standard error, as text.
+Exit codes: the script's 'exit N'; otherwise $LASTEXITCODE of the last native command if not 0;
+otherwise 1 if a terminating or non-terminating error occurred, 0 if none; 124 still running at the
+timeout; 125 qga-ps error (usage, VM, guest agent).
+Every run is logged to the journal with tag qga-ps (VM, pid, size and SHA-256 of the script,
+exit code), never the script content.
+USAGE
+}
+
+die() { printf 'qga-ps: %s\n' "$*" >&2; logger -t "$TAG" -- "ERROR: $*" 2>/dev/null || true; exit 125; }
+note() { [ "$quiet" -eq 1 ] || printf 'qga-ps: %s\n' "$*" >&2; }
+
+timeout=300 width=200 quiet=0 code="" file="" status_pid="" vmid="" have_code=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -c|--command) [ $# -ge 2 ] || die "$1 without a value"; code=$2; have_code=1; shift 2 ;;
+        -f|--file) [ $# -ge 2 ] || die "$1 without a value"; file=$2; shift 2 ;;
+        -t|--timeout) [ $# -ge 2 ] || die "$1 without a value"; timeout=$2; shift 2 ;;
+        -w|--width) [ $# -ge 2 ] || die "$1 without a value"; width=$2; shift 2 ;;
+        --status) [ $# -ge 2 ] || die "$1 without a value"; status_pid=$2; shift 2 ;;
+        -q|--quiet) quiet=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        -V|--version) echo "qga-ps $QGA_PS_VERSION"; exit 0 ;;
+        -*) die "unknown option: $1 (see qga-ps --help)" ;;
+        *) [ -z "$vmid" ] || die "unexpected argument: $1"; vmid=$1; shift ;;
+    esac
+done
+
+[ "$(id -u)" -eq 0 ] || die "root required"
+command -v qm >/dev/null 2>&1 || die "qm not found: not a Proxmox VE node"
+command -v python3 >/dev/null 2>&1 || die "python3 not found"
+[[ "$vmid" =~ ^[0-9]+$ ]] || die "VM id missing or not numeric (see qga-ps --help)"
+[[ "$timeout" =~ ^[0-9]+$ ]] || die "--timeout must be a number of seconds"
+[[ "$width" =~ ^[0-9]+$ ]] && [ "$width" -ge 40 ] || die "--width must be a number >= 40"
+[ -z "$status_pid" ] || [[ "$status_pid" =~ ^[0-9]+$ ]] || die "--status needs a numeric pid"
+
+# print_result: reads exec-status JSON on stdin; writes out-data to stdout and err-data to stderr
+# (CRLF -> LF); exit code: the guest's, 124 if still running, 125 if the JSON is unreadable.
+print_result() {
+    python3 -I -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception as e:
+    sys.stderr.write("qga-ps: unreadable guest agent answer: %s\n" % e); sys.exit(125)
+if not d.get("exited"):
+    sys.exit(124)
+for key, stream in (("out-data", sys.stdout), ("err-data", sys.stderr)):
+    text = d.get(key) or ""
+    # PVE decodes the base64 bytes of the agent as Latin-1: restore the UTF-8 text written by the loader.
+    try:
+        text = text.encode("latin-1").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        pass
+    stream.write(text.replace("\r\n", "\n"))
+    stream.flush()
+for key in ("out-truncated", "err-truncated"):
+    if d.get(key):
+        sys.stderr.write("qga-ps: %s: the guest agent truncated the output\n" % key)
+code = d.get("exitcode")
+if code is None:
+    code = 128 + int(d.get("signal") or 0) if d.get("signal") else 125
+sys.exit(code if 0 <= code <= 255 else (code & 0xFF or 1))
+'
+}
+
+# status_once pid: one exec-status query, result printed if ended; returns the exit code.
+status_once() {
+    local json rc=0
+    json=$(qm guest exec-status "$vmid" "$1" 2>&1) || die "exec-status for pid $1 failed: $json"
+    printf '%s' "$json" | print_result || rc=$?
+    return "$rc"
+}
+
+status=$(qm status "$vmid" 2>&1) || die "VM $vmid: $status"
+[ "$status" = "status: running" ] || die "VM $vmid is not running ($status)"
+qm agent "$vmid" ping >/dev/null 2>&1 || die "VM $vmid: guest agent not responding (agent enabled in the VM options and QEMU-GA service running in the guest?)"
+
+if [ -n "$status_pid" ]; then
+    [ "$have_code" -eq 0 ] && [ -z "$file" ] || die "--status does not take a script"
+    rc=0; status_once "$status_pid" || rc=$?
+    [ "$rc" -ne 124 ] || note "pid $status_pid still running in VM $vmid"
+    exit "$rc"
+fi
+
+# Script source: exactly one of -c, -f, standard input.
+if [ "$have_code" -eq 1 ]; then
+    [ -z "$file" ] || die "-c and -f are alternatives"
+    script=$code
+elif [ -n "$file" ]; then
+    if [ "$file" = "-" ]; then script=$(cat); else
+        [ -r "$file" ] || die "cannot read $file"; script=$(cat -- "$file"); fi
+elif [ ! -t 0 ]; then
+    script=$(cat)
+else
+    die "no script: use -c, -f or standard input (see qga-ps --help)"
+fi
+[ -n "${script//[[:space:]]/}" ] || die "empty script"
+
+b64=$(printf '%s' "$script" | base64 -w0)
+[ "${#b64}" -le 1048000 ] || die "script too large for the guest agent input (1 MiB once encoded)"
+bytes=$(printf '%s' "$script" | wc -c)
+sha=$(printf '%s' "$script" | sha256sum | cut -c1-16)
+
+# Loader passed with -EncodedCommand (UTF-16LE base64): reads the base64 script from standard
+# input, runs it as a script block and formats objects as text with the requested width.
+loader=$(cat <<PS
+\$ProgressPreference = 'SilentlyContinue'
+\$enc = New-Object System.Text.UTF8Encoding \$false
+[Console]::OutputEncoding = \$enc
+\$OutputEncoding = \$enc
+\$src = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()))
+\$global:LASTEXITCODE = 0
+\$script:failed = \$false
+try {
+    & ([scriptblock]::Create(\$src)) *>&1 | ForEach-Object {
+        if (\$_ -is [System.Management.Automation.ErrorRecord]) {
+            \$script:failed = \$true
+            [Console]::Error.WriteLine((\$_ | Out-String -Width $width).TrimEnd())
+        } elseif (\$_ -is [System.Management.Automation.WarningRecord]) {
+            [Console]::Error.WriteLine('WARNING: ' + \$_.Message)
+        } elseif (\$_ -is [System.Management.Automation.InformationRecord]) {
+            [string]\$_.MessageData
+        } elseif (\$_ -is [System.Management.Automation.VerboseRecord] -or \$_ -is [System.Management.Automation.DebugRecord]) {
+            [Console]::Error.WriteLine(\$_.Message)
+        } else { \$_ }
+    } | Out-String -Stream -Width $width
+} catch {
+    [Console]::Error.WriteLine((\$_ | Out-String -Width $width).TrimEnd())
+    exit 1
+}
+if (\$global:LASTEXITCODE) { exit \$global:LASTEXITCODE }
+if (\$script:failed) { exit 1 }
+exit 0
+PS
+)
+encoded=$(printf '%s' "$loader" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
+
+answer=$(printf '%s' "$b64" | qm guest exec "$vmid" --pass-stdin 1 --synchronous 0 -- \
+    powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "$encoded" 2>&1) ||
+    die "guest exec failed: $answer"
+pid=$(printf '%s' "$answer" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["pid"])' 2>/dev/null) ||
+    die "no pid in the guest agent answer: $answer"
+logger -t "$TAG" -- "vm=$vmid pid=$pid start bytes=$bytes sha256=$sha" 2>/dev/null || true
+
+start=$SECONDS delay=0.2
+while :; do
+    rc=0; status_once "$pid" || rc=$?
+    if [ "$rc" -ne 124 ]; then
+        logger -t "$TAG" -- "vm=$vmid pid=$pid end exit=$rc seconds=$((SECONDS - start))" 2>/dev/null || true
+        exit "$rc"
+    fi
+    if [ "$timeout" -gt 0 ] && [ $((SECONDS - start)) -ge "$timeout" ]; then
+        logger -t "$TAG" -- "vm=$vmid pid=$pid timeout after ${timeout}s, still running" 2>/dev/null || true
+        note "still running after ${timeout}s: pid $pid in VM $vmid; result with: qga-ps --status $pid $vmid"
+        exit 124
+    fi
+    sleep "$delay"
+    case "$delay" in 0.2) delay=0.5 ;; 0.5) delay=1 ;; 1) delay=2 ;; esac
+done

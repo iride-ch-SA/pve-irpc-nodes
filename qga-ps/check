@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# qga-ps/check — state of the qga-ps installation.
+# Codes: 0 installed and consistent, 1 not installed, 2 installed but diverging.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=qga-ps/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+if [ ! -e "$SCRIPT_DST" ]; then
+    echo "missing  script $SCRIPT_DST"
+    exit 1
+fi
+if ! cmp -s "$SCRIPT_DST" "$SCRIPT_SRC"; then
+    echo "differs  script $SCRIPT_DST (content differs from the repository)"
+    exit 2
+fi
+if [ "$(file_mode "$SCRIPT_DST")" != "0755" ]; then
+    echo "differs  script $SCRIPT_DST (mode $(file_mode "$SCRIPT_DST"), expected 0755)"
+    exit 2
+fi
+echo "ok       script $SCRIPT_DST"
+exit 0

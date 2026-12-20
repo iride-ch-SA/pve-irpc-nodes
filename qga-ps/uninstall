@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# qga-ps/uninstall — removes the qga-ps command, with backup. The guest agents are not touched.
+# Called by pin: pin uninstall qga-ps [--dry-run] [--yes]
+# Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=qga-ps/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+[ $# -eq 0 ] || { err "unknown option for qga-ps uninstall: $1"; exit 2; }
+require_root || exit 2
+
+if [ ! -e "$SCRIPT_DST" ]; then
+    log "qga-ps not installed: no changes"
+    exit 0
+fi
+echo "--- removing $SCRIPT_DST"
+if [ "$PIN_DRY_RUN" = "1" ]; then
+    echo "[dry-run] no changes made"
+    exit 0
+fi
+confirm "Proceed with the removal?" || { log "removal cancelled"; exit 3; }
+backup_file "$SCRIPT_DST"
+rm -f "$SCRIPT_DST"
+log "removed $SCRIPT_DST"

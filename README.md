@@ -13,6 +13,7 @@ checked, updated and removed with the same command, `pin`, following the model o
 |---|---|---|
 | [`claude-remote`](claude-remote/README.md) | `claude remote-control` started from the Proxmox VE web shell stops as soon as the page is closed or changed | Tested on a PVE 9.3 node, 2026-12-20: sandbox cycle, bootstrap and `pin install` on the node, transient unit |
 | [`glow`](glow/README.md) | Markdown files are hard to read in the web shell with `cat` or `less` | Installed with `pin` on a PVE 9.3 node, 2026-12-20; rendering in the web shell working |
+| [`qga-ps`](qga-ps/README.md) | Administering a Windows guest from the node shell needs remote-management software in the guest or network paths towards it | Tested on a PVE 9.3 node with a Windows Server 2025 guest, 2026-12-20; sandbox cycle |
 
 ## Installing on a node: `pin`
 

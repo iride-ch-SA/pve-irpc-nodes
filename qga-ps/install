@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# qga-ps/install — installs the qga-ps command in /usr/local/sbin.
+# Called by pin: pin install qga-ps [--dry-run] [--yes]
+# Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=qga-ps/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+[ $# -eq 0 ] || { err "unknown option for qga-ps install: $1"; exit 2; }
+require_root || exit 2
+if [ -z "$S" ]; then
+    fail=0
+    for c in qm python3 iconv base64 sha256sum logger; do
+        command -v "$c" >/dev/null 2>&1 || { err "$c missing"; fail=1; }
+    done
+    [ "$fail" -eq 0 ] || exit 2
+fi
+
+if show_diff "$SCRIPT_DST" "$SCRIPT_SRC" && [ "$(file_mode "$SCRIPT_DST")" = "0755" ]; then
+    log "qga-ps already installed as proposed: no changes"
+    exit 0
+fi
+if [ "$PIN_DRY_RUN" = "1" ]; then
+    echo "[dry-run] no changes made"
+    exit 0
+fi
+confirm "Proceed with the installation?" || { log "installation cancelled"; exit 3; }
+
+[ ! -e "$SCRIPT_DST" ] || backup_file "$SCRIPT_DST"
+install_file "$SCRIPT_SRC" "$SCRIPT_DST" 0755
+log "qga-ps installed"
