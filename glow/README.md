@@ -76,8 +76,7 @@ Facts, 2026-12-20, on a Proxmox VE 9.3 node:
   installed;
 - `pin install glow --dry-run` on the node: plan `Inst glow (2.0.0-1+b5 …)`, no changes;
   `pin uninstall glow --dry-run` with the package absent: nothing to do;
-- removal guard: with a simulated APT plan that also removes `proxmox-ve`, `install` aborted with code 2.
-
+- removal guard: with a simulated APT plan that also removes `proxmox-ve`, `install` aborted with code 2;
 - `pin install glow` on the node: one new package (`glow` 2.0.0-1+b5, 17.3 MB), `pin status glow`
   consistent (0); rendering in the Proxmox VE web shell reported working by the operator.
 
