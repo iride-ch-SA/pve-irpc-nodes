@@ -15,7 +15,8 @@ usage() {
     cat <<'EOF'
 Usage: pin <command> [arguments]
 
-  update [--ref <tag|branch>]    update the clone to the latest tag, or to the given ref
+  update [--ref <tag|branch>]    update the clone to the latest tag (default branch
+                                 if there are no tags), or to the given ref
   list                           available tools
   status [<tool>]                check result and state recorded at installation
   install <tool> [--dry-run] [--yes] [tool options]
@@ -29,9 +30,13 @@ EOF
 git_root() { git -C "$PIN_ROOT" "$@"; }
 
 current_ref() {
-    git_root describe --tags --exact-match 2>/dev/null ||
-        git_root symbolic-ref --short -q HEAD 2>/dev/null ||
-        echo "(detached)"
+    local branch
+    git_root describe --tags --exact-match 2>/dev/null && return 0
+    git_root symbolic-ref --short -q HEAD 2>/dev/null && return 0
+    # Detached at the tip of a remote branch, as after pin update without tags.
+    branch=$(git_root branch -r --points-at HEAD --format='%(refname:short)' 2>/dev/null |
+        grep -v -e '^origin$' -e '/HEAD$' | head -n1)
+    if [ -n "$branch" ]; then echo "${branch#origin/}"; else echo "(detached)"; fi
 }
 
 current_commit() { git_root rev-parse --short HEAD; }
@@ -85,7 +90,12 @@ cmd_update() {
     git_root fetch --quiet --tags --prune --prune-tags --force origin
     if [ -z "$ref" ]; then
         ref=$(latest_tag)
-        [ -n "$ref" ] || { err "no vX.Y.Z tag in the repository: pass --ref"; exit 2; }
+        if [ -z "$ref" ]; then
+            ref=$(git_root symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null || true)
+            ref=${ref#origin/}
+            [ -n "$ref" ] || { err "no vX.Y.Z tag and no default branch known: pass --ref"; exit 2; }
+            log "no vX.Y.Z tag: following the default branch $ref"
+        fi
     fi
     if git_root rev-parse -q --verify "refs/remotes/origin/$ref^{commit}" >/dev/null; then
         target="origin/$ref"

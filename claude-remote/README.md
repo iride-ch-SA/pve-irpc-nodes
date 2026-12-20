@@ -76,7 +76,11 @@ Facts, 2026-12-20, on a Proxmox VE 9.3 node:
   `--workdir` and `--no-banner`, `uninstall --yes` with `/root/.bashrc` restored byte for byte;
   replacement of a pre-existing banner block shown as a diff of its text only.
 
-Not yet tested: `pin install` on a real node; `shellcheck -x` (not available on the test node).
+- on the node, after removing a previous manual installation: `bootstrap.sh` from the public repository,
+  `pin install claude-remote --dry-run`, `pin install claude-remote`, `pin status` consistent (0),
+  banner shown in a new web shell, `claude-remote start` with the session reachable from claude.ai/code.
+
+Not yet tested: `pin uninstall` on a real node; `shellcheck -x` (not available on the test node).
 
 Test procedure on a node:
 

@@ -11,7 +11,7 @@ checked, updated and removed with the same command, `pin`, following the model o
 
 | Tool | Problem | Status |
 |---|---|---|
-| [`claude-remote`](claude-remote/README.md) | `claude remote-control` started from the Proxmox VE web shell stops as soon as the page is closed or changed | Tested on a PVE 9.3 node, 2026-12-20 (sandbox cycle and transient unit); installation through `pin` on a node not yet tested |
+| [`claude-remote`](claude-remote/README.md) | `claude remote-control` started from the Proxmox VE web shell stops as soon as the page is closed or changed | Tested on a PVE 9.3 node, 2026-12-20: sandbox cycle, bootstrap and `pin install` on the node, transient unit |
 
 ## Installing on a node: `pin`
 
@@ -30,8 +30,8 @@ bash bootstrap.sh --repo git@github.com:iride-ch-SA/pve-irpc-nodes.git   # SSH, 
 
 `bootstrap.sh` checks for root and `pveversion`, installs `git` only if missing — an `apt-get update`
 that fails because of the `pve-enterprise` repository without a subscription is tolerated, and the APT
-configuration is left untouched —, clones the repository into `/opt/pve-irpc-nodes`, checks out the
-latest `vX.Y.Z` tag (or stays on the default branch if there is none) and creates the symlink. If
+configuration is left untouched —, clones the repository into `/opt/pve-irpc-nodes`, stays on the
+default branch (or checks out the latest `vX.Y.Z` tag, if any) and creates the symlink. If
 `/opt/pve-irpc-nodes` is already a clone, it does not clone again and points to `pin update`. Options:
 `--repo <url>` (or `PIN_REPO_URL`), `--ref <tag|branch>`.
 
@@ -52,7 +52,7 @@ ln -sfn /opt/pve-irpc-nodes/pin /usr/local/sbin/pin
 
 | Command | Function |
 |---|---|
-| `pin update [--ref <tag\|branch>]` | `git fetch --tags` and checkout of the latest tag, or of the given ref; stops if the clone has local changes |
+| `pin update [--ref <tag\|branch>]` | `git fetch --tags` and checkout of the latest tag — of the default branch if the repository has no tags — or of the given ref; stops if the clone has local changes |
 | `pin list` | available tools: name, version, description |
 | `pin status [<tool>]` | result of `check` and data recorded at installation |
 | `pin install <tool> [--dry-run] [--yes] [options]` | installation, with diff and confirmation; also the way to apply a tool update after `pin update` |
@@ -78,7 +78,8 @@ A tool is a sub-folder with `tool.conf` and three executables: `install`, `unins
 - Exit codes of `install` and `uninstall`: `0` done or nothing to do, `1` error, `2` precondition not
   met, `3` cancelled. Exit codes of `check`: `0` installed and consistent, `1` not installed, `2`
   installed but diverging, with a summary on stdout.
-- `PIN_SYSROOT` prefixes a root to system paths: it is only meant for sandbox tests.
+- `PIN_SYSROOT` prefixes a root to system paths: it is only meant for sandbox tests, which then write
+  nothing to the journal.
 
 ### Sandbox test
 
@@ -101,8 +102,11 @@ export PIN_SYSROOT=$(mktemp -d); mkdir -p "$PIN_SYSROOT/root"
   fact, with its date; what is deduced is declared as an inference, with a probability estimate.
 - **The git file mode is part of the contract**: a file read with `source` is recorded as `100644`, an
   executable as `100755`.
-- **Versions**: semantic tags `vX.Y.Z` on the repository; each tool's `TOOL_VERSION` follows its own
-  changes. `pin update` without arguments moves the node to the latest tag.
+- **Versions**: the repository is distributed from `main`, without release tags; each tool's
+  `TOOL_VERSION` follows its own changes. `pin` still supports semantic tags `vX.Y.Z`: if any exist,
+  `bootstrap.sh` and `pin update` prefer the latest one.
+- **Updates on nodes are manual**: a node changes only when someone runs `pin update` and
+  `pin install <tool>` on it.
 - **Quality**: `shellcheck -x` with no findings on every script, run from the repository root.
 - **No persistent side effects beyond what a tool declares**: no timers, cron jobs or hooks unless they
   are the purpose of the tool and documented in its README.

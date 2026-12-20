@@ -9,22 +9,27 @@ PIN_LOG_TAG="pin"
 # Root of system paths. Empty on the node; set only for sandbox tests.
 : "${PIN_SYSROOT:=}"
 
-log() {
-    printf '%s\n' "$*"
+# journal message: to the system journal with tag pin; skipped in sandbox tests (PIN_SYSROOT set),
+# so that tests do not leave entries that look like actions on the node.
+journal() {
+    [ -z "$PIN_SYSROOT" ] || return 0
     command -v logger >/dev/null 2>&1 && logger -t "$PIN_LOG_TAG" -- "$*" 2>/dev/null
     return 0
 }
 
+log() {
+    printf '%s\n' "$*"
+    journal "$*"
+}
+
 warn() {
     printf 'WARNING: %s\n' "$*" >&2
-    command -v logger >/dev/null 2>&1 && logger -t "$PIN_LOG_TAG" -- "WARNING: $*" 2>/dev/null
-    return 0
+    journal "WARNING: $*"
 }
 
 err() {
     printf 'ERROR: %s\n' "$*" >&2
-    command -v logger >/dev/null 2>&1 && logger -t "$PIN_LOG_TAG" -- "ERROR: $*" 2>/dev/null
-    return 0
+    journal "ERROR: $*"
 }
 
 require_root() {
