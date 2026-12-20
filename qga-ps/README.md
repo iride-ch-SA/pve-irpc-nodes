@@ -40,7 +40,9 @@ Out of scope: interactive or graphical programs (use the console), Linux guests,
 
 Exit codes: the script's `exit N`; otherwise `$LASTEXITCODE` of the last native command if not 0;
 otherwise `1` if an error occurred (terminating or not), `0` if none. `124`: still running at the
-timeout. `125`: `qga-ps` error (usage, VM not running, guest agent not responding).
+timeout. `125`: `qga-ps` error (usage, VM not running, guest agent not responding). Windows exit codes
+above 255 — for example `3010`, success with reboot required, from DISM or MSI installers — are written
+on standard error and returned modulo 256 (`3010` → `194`), as the shell allows 0-255 only.
 
 ## Usage
 
@@ -95,6 +97,8 @@ guest.
   formatted as text; error, warning, verbose and `Write-Host` streams; exit codes (`exit 7`, native
   command exit code, terminating and non-terminating errors); timeout and `--status`; script of 200 KB;
   VM missing. Sandbox cycle with `PIN_SYSROOT`: install, repeated install, status, uninstall.
+- 2026-12-20, version 0.1.1: Windows edition conversion with DISM (exit code 3010) and activation
+  through the guest agent, including guest reboots between runs.
 - Not tested: guests with PowerShell 7 only, output close to the agent's limit, guest reboot during a
   run.
 

@@ -4,7 +4,7 @@
 # Usage: see qga-ps --help.
 set -euo pipefail
 
-QGA_PS_VERSION="0.1.0"
+QGA_PS_VERSION="0.1.1"
 TAG="qga-ps"
 
 usage() {
@@ -34,7 +34,8 @@ Streams: output and Write-Host to standard output; errors, warnings, verbose and
 standard error, as text.
 Exit codes: the script's 'exit N'; otherwise $LASTEXITCODE of the last native command if not 0;
 otherwise 1 if a terminating or non-terminating error occurred, 0 if none; 124 still running at the
-timeout; 125 qga-ps error (usage, VM, guest agent).
+timeout; 125 qga-ps error (usage, VM, guest agent). Windows exit codes above 255 (for example 3010,
+reboot required) are reported on standard error and returned modulo 256.
 Every run is logged to the journal with tag qga-ps (VM, pid, size and SHA-256 of the script,
 exit code), never the script content.
 USAGE
@@ -93,7 +94,10 @@ for key in ("out-truncated", "err-truncated"):
 code = d.get("exitcode")
 if code is None:
     code = 128 + int(d.get("signal") or 0) if d.get("signal") else 125
-sys.exit(code if 0 <= code <= 255 else (code & 0xFF or 1))
+if not 0 <= code <= 255:
+    sys.stderr.write("qga-ps: guest exit code %d, outside 0-255: reported as %d\n" % (code, code & 0xFF or 1))
+    code = code & 0xFF or 1
+sys.exit(code)
 '
 }
 
