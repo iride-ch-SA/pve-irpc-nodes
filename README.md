@@ -24,11 +24,18 @@ described in each tool's README remains valid.
 
 ### Bootstrap
 
-As root, on the node, with a copy of `bootstrap.sh` from this repository:
+As root, on the host:
 
 ```sh
-bash bootstrap.sh                                   # default repository, HTTPS
-bash bootstrap.sh --repo git@github.com:iride-ch-SA/pve-irpc-nodes.git   # SSH, authorised key
+curl -fsSLo /tmp/pin-bootstrap.sh https://raw.githubusercontent.com/iride-ch-SA/pve-irpc-nodes/main/bootstrap.sh
+bash /tmp/pin-bootstrap.sh
+```
+
+The script is downloaded to a file rather than piped into `bash`, so that it can be read before running
+it. With an SSH clone instead of HTTPS (authorised key on the host):
+
+```sh
+bash /tmp/pin-bootstrap.sh --repo git@github.com:iride-ch-SA/pve-irpc-nodes.git
 ```
 
 `bootstrap.sh` checks for root and for a Proxmox host (package `pve-manager` or
