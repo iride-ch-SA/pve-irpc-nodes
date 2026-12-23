@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# fake-claude — imitates `claude auth status --json` and `claude auth login` for the login tests.
+# State in $FAKE_CLAUDE_STATE (sourced): logged=true|false, end=<ISO 8601>, org=<id>, orgname=<name>,
+# mode=normal|nofield|oneline|hang|silent.
+set -u
+# shellcheck source=/dev/null
+. "$FAKE_CLAUDE_STATE"
+save() { printf 'logged=%s\nend=%q\norg=%q\norgname=%q\nmode=%q\n' "$logged" "$end" "$org" "$orgname" "$mode" > "$FAKE_CLAUDE_STATE"; }
+case "$*" in
+    "auth status --json")
+        case "$mode" in
+            hang) sleep 30 ;;
+            silent) exit 1 ;;
+            oneline) printf '{"loggedIn": %s, "authMethod": "claude.ai", "loginExpiresAt": "%s", "email": "someone@example.invalid", "orgId": "%s", "orgName": "%s"}\n' "$logged" "$end" "$org" "$orgname" ;;
+            nofield) printf '{\n  "loggedIn": %s,\n  "authMethod": "claude.ai",\n  "email": "someone@example.invalid",\n  "orgId": "%s",\n  "orgName": "%s"\n}\n' "$logged" "$org" "$orgname" ;;
+            *) printf '{\n  "loggedIn": %s,\n  "authMethod": "claude.ai",\n  "loginExpiresAt": "%s",\n  "email": "someone@example.invalid",\n  "orgId": "%s",\n  "orgName": "%s"\n}\n' "$logged" "$end" "$org" "$orgname" ;;
+        esac ;;
+    "auth login --claudeai")
+        printf '\033]8;;\007Browser didn'"'"'t open? Use the url below to sign in\r\n\r\nhttps://claude.ai/oauth/authorize?code=true&state=fake\007\r\n\r\n'
+        printf 'Paste code here if prompted > '
+        read -r code || exit 1
+        case "$code" in
+            good) logged=true end=$(date -u -d '+30 days' +%Y-%m-%dT%H:%M:%S.000Z); save; echo "Login successful." ;;
+            otherorg) logged=true end=$(date -u -d '+30 days' +%Y-%m-%dT%H:%M:%S.000Z) org=org-2 orgname="Other Org"; save; echo "Login successful." ;;
+            *) echo "OAuth error: invalid code"; exit 1 ;;
+        esac ;;
+    *) echo "fake-claude: unsupported: $*" >&2; exit 2 ;;
+esac

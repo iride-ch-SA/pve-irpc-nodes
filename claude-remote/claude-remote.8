@@ -4,7 +4,7 @@
 claude-remote \- persistent Claude Code Remote Control on a Proxmox VE or Proxmox Backup Server host
 .SH SYNOPSIS
 .B claude-remote
-.RB [ start | stop | restart | status | attach | help ]
+.RB [ start | stop | restart | status | attach | login | login-status | help ]
 .SH DESCRIPTION
 .B claude-remote
 runs
@@ -46,7 +46,9 @@ followed by
 Needed after a Claude Code update.
 .TP
 .B status
-Shows the state of the systemd unit.
+Shows the state of the systemd unit and the state of the Claude Code login
+(see
+.BR login-status ).
 .TP
 .B attach
 Connects the current terminal to the Remote Control terminal, to read messages
@@ -55,8 +57,37 @@ To detach without stopping the process:
 .B Ctrl+Q
 (configurable). While attached, that key does not reach Claude.
 .TP
+.B login-status
+One line with the state of the claude.ai login used by Remote Control: days
+left and end date, read from
+.BR "claude auth status --json" .
+Exit status 0 ok, 1 warning (at most
+.B CLAUDE_REMOTE_LOGIN_WARN_DAYS
+left), 2 critical (at most
+.B CLAUDE_REMOTE_LOGIN_CRIT_DAYS
+left, expired, not signed in, or state not readable). Suitable for monitoring.
+The e-mail address and tokens are never shown.
+.TP
+.B login
+Renews the login interactively: runs
+.BR "claude auth login --claudeai" ,
+prints a link to open in a browser, and waits for the code from claude.ai to be
+pasted. Reports success only if the end of the login moved forward, and warns if
+the organisation changed. Remote Control keeps running: no restart is needed.
+Refused inside a session served by claude-remote and without a terminal: run it
+from the web shell or SSH.
+.TP
 .B help
 Shows this page.
+.SH LOGIN
+The claude.ai login lasts 30 days from when it is made; using it does not
+extend it. When it expires, Remote Control stops working until someone signs in
+again on the host. The end date comes from the field
+.B loginExpiresAt
+of
+.BR "claude auth status --json" ,
+which is not documented: if it is missing, the state is reported as not
+readable, never as valid.
 .SH BEHAVIOUR
 .IP \(bu 2
 The unit is transient: no unit file is installed and nothing restarts it.
@@ -69,7 +100,8 @@ that session.
 Claude's output goes to the dtach terminal, not to the journal.
 .IP \(bu 2
 If installed with the banner, every interactive root shell shows one line
-with the state of claude-remote
+with the state of claude-remote, and a second line with the login state when it
+is a warning or critical
 .RI ( /root/.bashrc ).
 .SH CONFIGURATION
 .I /etc/default/claude-remote
@@ -93,6 +125,12 @@ in
 .BR dtach (1)
 notation (default
 .BR ^Q ).
+.TP
+.B CLAUDE_REMOTE_LOGIN_WARN_DAYS
+days left at or below which the login state is a warning (default 10).
+.TP
+.B CLAUDE_REMOTE_LOGIN_CRIT_DAYS
+days left at or below which the login state is critical (default 2).
 .SH FILES
 .TP
 .I /usr/local/sbin/claude-remote
@@ -123,6 +161,8 @@ shows only the dtach result; proceed as for a failed start.
 .nf
 claude-remote start
 claude-remote attach      # Ctrl+Q to detach
+claude-remote login-status
+claude-remote login       # from the web shell
 claude-remote stop
 .fi
 .SH INSTALLATION

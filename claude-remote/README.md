@@ -10,8 +10,12 @@ shells.
 (xterm.js, process chain `termproxy` → `login` → `bash`) ends when the browser page is closed or changed: the terminal and
 its login session go away with the websocket. `claude-remote` moves the process out of that session.
 
-Out of scope: updating Claude Code (its own auto-updater does it), signing in, trusting the working
-folder (both interactive, done once by the operator), starting Remote Control at boot.
+Also: the state of the claude.ai login that Remote Control needs (days left) in `status`, in the
+banner and in `login-status`, and its interactive renewal with `claude-remote login`.
+
+Out of scope: updating Claude Code (its own auto-updater does it), trusting the working folder
+(interactive, done once by the operator), unattended renewal of the login, starting Remote Control at
+boot.
 
 ## Requirements and dependencies
 
@@ -51,7 +55,36 @@ folder (both interactive, done once by the operator), starting Remote Control at
 - Claude's output goes to the dtach terminal, not to the journal; `journalctl -u claude-remote` only shows
   the dtach result.
 
-Commands: `start`, `stop`, `restart`, `status`, `attach`, `help` — see `man claude-remote`.
+Commands: `start`, `stop`, `restart`, `status`, `attach`, `login`, `login-status`, `help` — see
+`man claude-remote`.
+
+### Login of Claude Code
+
+Facts (Claude Code documentation, [remote-control](https://code.claude.com/docs/en/remote-control) and
+[authentication](https://code.claude.com/docs/en/authentication)): Remote Control needs a claude.ai
+login (`claude auth login`); a long-lived token from `claude setup-token` is refused. Facts reported
+by another iride.ch host, 2026-12-08, Claude Code 2.1.337: the login lasts 30 days from when it is made,
+using it does not extend it, a renewal restarts the 30 days, Remote Control keeps running after a
+renewal, an abandoned login leaves the credentials unchanged.
+
+- **Reading.** `claude auth status --json` as root (`HOME=/root`), at most 5 s; fields `loggedIn`,
+  `loginExpiresAt` (ISO 8601 UTC), `orgId`, `orgName`. Parsed with `sed` and GNU `date`, no `jq`.
+  `loginExpiresAt` is not documented (inference, probability medium: it may change in a later
+  version): if it is missing the state is "not readable", never valid. The e-mail address in the same
+  output is never printed or stored.
+- **Levels.** `ok`; `warning` at or below `CLAUDE_REMOTE_LOGIN_WARN_DAYS` (default 10: on these hosts
+  someone acts only when opening a shell); `critical` at or below `CLAUDE_REMOTE_LOGIN_CRIT_DAYS`
+  (default 2), expired, not signed in, or not readable. `login-status` returns 0, 1, 2 accordingly, so
+  that a monitoring agent can run it.
+- **Where it is shown.** `claude-remote status` (always), `claude-remote login-status` (one line), the
+  banner of interactive root shells (only for warning and critical; bounded by `timeout 3`).
+- **Renewal.** `claude-remote login` reads the end, runs `claude auth login --claudeai` with
+  `BROWSER=/bin/false`, the operator opens the printed link, approves on claude.ai and pastes the code;
+  then it reads the end again. **Success only if the end moved forward**; a changed organisation is
+  reported, not blocked. Refused without a terminal and inside a session served by claude-remote (the
+  unit's cgroup), where the code cannot be pasted and a failed login could end the session itself.
+- No timer or unit is installed for the login: the check runs when someone opens a shell or calls
+  the command.
 
 ## Installed files
 
@@ -60,7 +93,7 @@ Commands: `start`, `stop`, `restart`, `status`, `attach`, `help` — see `man cl
 | `/usr/local/sbin/claude-remote` | 0755 | the command (`claude-remote/claude-remote`) |
 | `/usr/local/share/man/man8/claude-remote.8` | 0644 | man page |
 | `/root/.bashrc` | unchanged | block between `# >>> claude-remote` and `# <<< claude-remote <<<`, appended at the end; printed only in interactive shells. Omitted with `--no-banner` |
-| `/etc/default/claude-remote` | 0644 | only with `--workdir` or `--claude-bin`: `CLAUDE_REMOTE_WORKDIR`, `CLAUDE_REMOTE_BIN` (`CLAUDE_REMOTE_DETACH_KEY` can be added by hand) |
+| `/etc/default/claude-remote` | 0644 | only with `--workdir` or `--claude-bin`: `CLAUDE_REMOTE_WORKDIR`, `CLAUDE_REMOTE_BIN` (`CLAUDE_REMOTE_DETACH_KEY`, `CLAUDE_REMOTE_LOGIN_WARN_DAYS`, `CLAUDE_REMOTE_LOGIN_CRIT_DAYS` can be added by hand) |
 
 ## Installation
 
@@ -110,7 +143,18 @@ Facts, 2026-12-23, version 0.2.0, sandbox (`PIN_SYSROOT`) on a Proxmox VE 9.3 no
 Facts, 2026-12-23, version 0.3.0, sandbox: `claude-env` proposed as a dependency together with its
 `git` and installed through `pin` before claude-remote, with a single confirmation.
 
-Not yet tested: installation on a Proxmox Backup Server host; the real download and run of the Claude
+Facts, 2026-12-23, version 0.4.0, on a Proxmox VE 9.3 node with Claude Code 2.1.353:
+
+- `claude auth status --json` answered in 0.09 s, JSON on 18 lines with `loginExpiresAt`;
+  `claude-remote login-status` with the real login: `ok`, 25 days;
+- `claude-remote login` inside the running unit refused (code 2); without a terminal refused (code 2);
+- `tests/login-tests.sh` with `tests/fake-claude` (no real login touched), 17 cases passed: ok,
+  warning, critical, expired, not signed in, field missing, JSON on one line, no answer, hanging
+  command (timeout), threshold from the configuration; renewal with a good code (end moved), with a
+  wrong code (not renewed, end unchanged), from signed out, with a changed organisation; refusals
+  without a terminal and inside the unit; the e-mail address never appears in the output.
+
+Not yet tested: a real renewal through `claude-remote login`; installation on a Proxmox Backup Server host; the real download and run of the Claude
 Code installer through `pin`; `pin uninstall` on a real host; `shellcheck -x` (not available on the
 test node).
 
