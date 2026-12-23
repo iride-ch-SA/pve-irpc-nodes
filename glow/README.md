@@ -84,6 +84,9 @@ Facts, 2026-12-20, on a Proxmox VE 9.3 node:
 
 Not yet tested: `pin uninstall glow` on a node.
 
+Version 0.2.1, 2026-12-23: output only (plan lines instead of diffs and APT output, details in the
+journal); same files and same behaviour. Sandbox: install, repeated install, uninstall.
+
 ## Rollback
 
 `pin uninstall glow`, or `apt-get purge glow`.

@@ -27,16 +27,16 @@ if [ "${#remove[@]}" -eq 0 ]; then
     log "claude-env: nothing to remove"
     exit 0
 fi
-printf -- '--- removing %s\n' "${remove[@]}"
-echo "--- kept: $WORK and its folders, the OKF memory and all other material"
+for f in "${remove[@]}"; do item "remove  $(shown "$f")"; done
+item "kept    $(shown "$WORK"), its folders, the OKF memory and everything else"
 if [ "$PIN_DRY_RUN" = "1" ]; then
     echo "[dry-run] no changes made"
     exit 0
 fi
-confirm "Proceed with the removal?" || { log "removal cancelled"; exit 3; }
+confirm "Proceed?" || { log "removal cancelled"; exit 3; }
 for f in "${remove[@]}"; do
     backup_file "$f"
     rm -f "$f"
-    log "removed $f"
+    note "removed $f"
 done
-log "claude-env removed, backup in $PIN_BACKUP_DIR"
+log "claude-env removed$(backup_where)"

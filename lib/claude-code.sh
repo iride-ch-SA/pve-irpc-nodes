@@ -13,30 +13,30 @@ claude_code_present() {
     [ -x "$CLAUDE_CODE_BIN" ]
 }
 
-# claude_code_install [channel]: downloads the official installer to a temporary file, shows its
-# size and SHA-256, and runs it as root with HOME=/root. The caller has already asked for
-# confirmation. In a sandbox nothing is downloaded: a stub executable is created.
+# claude_code_install [channel]: downloads the official installer to a temporary file and runs it as
+# root with HOME=/root; size and SHA-256 of the script go to the journal. The caller has already asked
+# for confirmation. In a sandbox nothing is downloaded: a stub executable is created.
 claude_code_install() {
     local channel=${1:-stable} tmp rc=0
+    echo "Installing Claude Code (official installer, channel $channel)..."
     if [ -n "$PIN_SYSROOT" ]; then
         mkdir -p "$(dirname "$CLAUDE_CODE_BIN")"
-        printf '#!/bin/sh\necho "claude (sandbox stub)"\n' > "$CLAUDE_CODE_BIN"
+        printf '#!/bin/sh\necho "0.0.0 (sandbox stub)"\n' > "$CLAUDE_CODE_BIN"
         chmod 0755 "$CLAUDE_CODE_BIN"
-        log "[sandbox] Claude Code stub created at $CLAUDE_CODE_BIN"
+        note "[sandbox] Claude Code stub created at $CLAUDE_CODE_BIN"
         return 0
     fi
     command -v curl >/dev/null 2>&1 || { err "curl missing: needed to download $CLAUDE_INSTALL_URL"; return 1; }
     tmp=$(mktemp)
     if ! curl -fsSL --proto '=https' --tlsv1.2 -o "$tmp" "$CLAUDE_INSTALL_URL"; then
         rm -f "$tmp"
-        err "download of $CLAUDE_INSTALL_URL failed (network access to claude.ai and downloads.claude.ai needed)"
+        err "download of $CLAUDE_INSTALL_URL failed (the host needs access to claude.ai and downloads.claude.ai)"
         return 1
     fi
-    log "downloaded $CLAUDE_INSTALL_URL: $(wc -c < "$tmp") bytes, sha256 $(sha256sum "$tmp" | cut -d' ' -f1)"
-    HOME=/root bash "$tmp" "$channel" || rc=$?
+    note "downloaded $CLAUDE_INSTALL_URL: $(wc -c < "$tmp") bytes, sha256 $(sha256sum "$tmp" | cut -d' ' -f1)"
+    HOME=/root quietly bash "$tmp" "$channel" || rc=$?
     rm -f "$tmp"
-    [ "$rc" -eq 0 ] || { err "Claude Code installer ended with code $rc"; return 1; }
+    [ "$rc" -eq 0 ] || { err "Claude Code installer failed (code $rc)"; return 1; }
     claude_code_present || { err "Claude Code not found at $CLAUDE_CODE_BIN after the installer"; return 1; }
-    log "Claude Code installed at $CLAUDE_CODE_BIN ($("$CLAUDE_CODE_BIN" --version 2>/dev/null || echo 'version unknown'))"
-    log "the installer does not add $(dirname "$CLAUDE_CODE_BIN") to the PATH: until a tool links it (claude-remote: /usr/local/bin/claude), call it by its full path"
+    log "Claude Code $("$CLAUDE_CODE_BIN" --version 2>/dev/null | awk '{ print $1 }') installed"
 }

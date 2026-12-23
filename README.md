@@ -64,15 +64,22 @@ ln -sfn /opt/pve-irpc-nodes/pin /usr/local/sbin/pin
 
 | Command | Function |
 |---|---|
-| `pin update [--ref <tag\|branch>]` | `git fetch --tags` and checkout of the latest tag — of the default branch if the repository has no tags — or of the given ref; stops if the clone has local changes |
+| `pin update [--ref <tag\|branch>]` | `git fetch --tags` and checkout of the latest tag — of the default branch if the repository has no tags — or of the given ref; stops if the clone has local changes. Prints the old and new commit and, for each installed tool with a new version, the `pin install` to run |
 | `pin list` | available tools: name, version, description |
-| `pin status [<tool>]` | result of `check` and data recorded at installation |
-| `pin install <tool> [--dry-run] [--yes] [--update-lists] [options]` | platform and dependency check, then installation, with diff and confirmation; also the way to apply a tool update after `pin update` |
-| `pin uninstall <tool> [--dry-run] [--yes] [options]` | removal, with backup; dependencies are left in place |
+| `pin status [<tool>]` | one line per tool, plus the checks that are not ok; with `<tool>`, every check and the data recorded at installation |
+| `pin install <tool> [--dry-run] [--yes] [--diff] [--update-lists] [options]` | platform and dependency check, then installation: one line per change and one confirmation; also the way to apply a tool update after `pin update` |
+| `pin uninstall <tool> [--dry-run] [--yes] [--diff] [options]` | removal, with backup; dependencies are left in place |
 | `pin version` | ref and commit of the clone |
 
-Options that `pin` does not recognise are passed to the tool script. Every action is logged to the
-journal with tag `pin`; backups go to `/var/backups/pve-irpc-nodes/<date>-<tool>/`, keeping the
+Options that `pin` does not recognise are passed to the tool script.
+
+**Output.** Short by design: the plan (one line per change: `new`, `update`, `remove`), one confirmation,
+one result line, and the next steps when there are any. The output of APT and of the Claude Code
+installer is shown only if they fail (last lines). `--diff` adds the unified diff of every file that
+changes. Details — single files written, backup paths, size and SHA-256 of downloaded installers — go
+to the journal (`journalctl -t pin`).
+
+Every action is logged to the journal with tag `pin`; backups go to `/var/backups/pve-irpc-nodes/<date>-<tool>/`, keeping the
 original path; installation state goes to `/var/lib/pve-irpc-nodes/installed/<tool>`. Without a
 terminal, confirmations are given with `--yes`, otherwise the operation is cancelled (code `3`).
 
@@ -86,8 +93,9 @@ terminal, confirmations are given with `--yes`, otherwise the operation is cance
 - **Dependencies.** Before installing, `pin` checks the tool's dependencies: Debian packages
   (`TOOL_DEPENDS_APT`), other tools of this repository (`TOOL_DEPENDS_TOOLS`, installed through `pin`
   together with their Debian packages) and, if the tool provides a `deps` executable, anything else
-  (for example Claude Code). If something is missing it lists it, shows the APT simulation (`apt-get -s install
-  --no-install-recommends`; aborted if APT would remove any package) and **asks for confirmation**. If
+  (for example Claude Code). If something is missing it lists it, checks it with an APT simulation
+  (`apt-get -s install --no-install-recommends`: packages APT would add are listed; aborted if APT would
+  remove any package) and **asks for confirmation**. If
   the dependencies are not installed — refused, no terminal without `--yes`, or failed — **the tool is
   not installed** (code `3` if refused, `1` on error, `2` if they cannot be installed by `pin`).
   `--dry-run` shows the missing dependencies and the plan without installing anything.
@@ -98,7 +106,8 @@ terminal, confirmations are given with `--yes`, otherwise the operation is cance
 - `pin uninstall` never removes dependencies: they may be used by other tools or by the operator.
 
 Updating a tool: `pin update`, then `pin status <tool>` (code `2` if the installed files differ from the
-new version), then `pin install <tool>`, which shows the diff before replacing.
+new version), then `pin install <tool>`, which lists the files it replaces (`--diff` for the content)
+before asking.
 
 ### Tool contract
 

@@ -103,6 +103,9 @@ guest.
 - Not tested: guests with PowerShell 7 only, output close to the agent's limit, guest reboot during a
   run.
 
+Version 0.1.2, 2026-12-23: output only (plan lines instead of diffs and APT output, details in the
+journal); same files and same behaviour. Sandbox: install, repeated install, uninstall.
+
 ## Rollback
 
 `pin uninstall qga-ps`, or `rm /usr/local/sbin/qga-ps`. Nothing else is changed on the node or in the

@@ -38,74 +38,78 @@ actions=() dirs=() fixmode=() claude_action="" start_action="" start_old=""
 for d in $SUBDIRS; do
     [ -d "$WORK/$d" ] || dirs+=("$WORK/$d")
 done
-for d in "${dirs[@]+"${dirs[@]}"}"; do actions+=("create folder $d (0700, root:root)"); done
+if [ ! -d "$WORK" ]; then
+    actions+=("new     $(shown "$WORK") with $SUBDIRS (mode 0700)")
+elif [ "${#dirs[@]}" -gt 0 ]; then
+    actions+=("new     $(for d in "${dirs[@]}"; do printf '%s ' "${d##*/}"; done)in $(shown "$WORK") (mode 0700)")
+fi
 for d in "$WORK" $(for s in $SUBDIRS; do echo "$WORK/$s"; done); do
     if [ -d "$d" ] && [ "$(file_mode "$d")" != "0700" ]; then
         fixmode+=("$d")
-        actions+=("chmod 0700 $d (now $(file_mode "$d"))")
+        actions+=("mode    $(shown "$d") $(file_mode "$d") -> 0700")
     fi
 done
 
 current=$(template_lang "$CLAUDE_MD")
 if [ ! -e "$CLAUDE_MD" ]; then
     claude_action=install
-    actions+=("install $CLAUDE_MD (rules, language $lang)")
+    actions+=("new     $(shown "$CLAUDE_MD") (agent rules, language $lang)")
 elif [ -z "$current" ]; then
-    log "$CLAUDE_MD changed locally: kept"
+    note "$CLAUDE_MD changed locally: kept"
 elif [ "$current" != "$lang" ]; then
     claude_action=replace
-    actions+=("replace $CLAUDE_MD (unchanged template $current -> $lang)")
+    actions+=("update  $(shown "$CLAUDE_MD") (language $current -> $lang)")
 fi
 
 if okf_initialised; then
-    log "OKF memory already initialised: first-task instructions not needed"
+    note "OKF memory already initialised: first-task instructions not needed"
 else
     present=""
     for l in $LANGS; do
         [ ! -e "$WORK/INBOX/$(start_name "$l")" ] || present="$WORK/INBOX/$(start_name "$l")"
     done
     if [ "$present" = "$start_dst" ] || { [ -n "$present" ] && [ -z "$(start_lang "$present")" ]; }; then
-        log "first-task instructions already in INBOX: $present"
+        note "first-task instructions already in INBOX: $present"
     elif [ -n "$present" ]; then
         start_action=install start_old=$present
-        actions+=("replace $present with $start_dst (unchanged template, language $lang)")
+        actions+=("update  $(shown "$start_dst") (first task, replaces ${present##*/})")
     else
         start_action=install
-        actions+=("install $start_dst (first task, language $lang)")
+        actions+=("new     $(shown "$start_dst") (first task, language $lang)")
     fi
 fi
 
 if [ "${#actions[@]}" -eq 0 ]; then
-    log "claude-env already installed as proposed: no changes"
+    echo "claude-env $(tool_version) already installed: no changes"
     exit 0
 fi
-printf -- '--- %s\n' "${actions[@]}"
+for a in "${actions[@]}"; do item "$a"; done
 if [ "$PIN_DRY_RUN" = "1" ]; then
     echo "[dry-run] no changes made"
     exit 0
 fi
-confirm "Proceed with the installation?" || { log "installation cancelled"; exit 3; }
+confirm "Proceed?" || { log "installation cancelled"; exit 3; }
 
 for d in "${fixmode[@]+"${fixmode[@]}"}"; do
     chmod 0700 "$d"
-    log "mode 0700 on $d"
+    note "mode 0700 on $d"
 done
 for d in "${dirs[@]+"${dirs[@]}"}"; do
     mkdir -p "$d"
     chmod 0700 "$d"
     [ -n "$S" ] || chown root:root "$d"
-    log "created $d"
+    note "created $d"
 done
 case "$claude_action" in
     install) install_file "$TEMPLATES/$lang/CLAUDE.md" "$CLAUDE_MD" 0600 ;;
     replace) backup_file "$CLAUDE_MD"; replace_file "$CLAUDE_MD" "$TEMPLATES/$lang/CLAUDE.md" ;;
 esac
-if [ -n "$start_old" ]; then backup_file "$start_old"; rm -f "$start_old"; log "removed $start_old"; fi
+if [ -n "$start_old" ]; then backup_file "$start_old"; rm -f "$start_old"; note "removed $start_old"; fi
 [ "$start_action" != install ] || install_file "$TEMPLATES/$lang/$(start_name "$lang")" "$start_dst" 0600
-log "claude-env installed in $WORK"
+log "claude-env $(tool_version) installed in $(shown "$WORK")$(backup_where)"
 if ! okf_initialised; then
     for l in $LANGS; do
         f="INBOX/$(start_name "$l")"
-        [ ! -e "$WORK/$f" ] || log "first session: start Claude Code in $WORK and tell it to read $f and carry it out"
+        [ ! -e "$WORK/$f" ] || echo "First session: cd $(shown "$WORK") && claude, then ask it to carry out $f"
     done
 fi

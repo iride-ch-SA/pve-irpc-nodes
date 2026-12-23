@@ -77,6 +77,9 @@ Facts, 2026-12-23, sandbox (`PIN_SYSROOT`) on a Proxmox VE 9.3 node:
 Not yet tested: installation on a real host; refusal when run by a non-root user (enforced by
 `pin`, which requires root for install and uninstall, and by the install script).
 
+Version 0.1.1, 2026-12-23: output only (plan lines instead of diffs and APT output, details in the
+journal); same files and same behaviour. Sandbox: install, repeated install, uninstall.
+
 ## Rollback
 
 `pin uninstall claude-env`; the folders and the OKF memory are removed only by hand, if wanted.

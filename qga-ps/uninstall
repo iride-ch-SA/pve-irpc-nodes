@@ -17,12 +17,12 @@ if [ ! -e "$SCRIPT_DST" ]; then
     log "qga-ps not installed: no changes"
     exit 0
 fi
-echo "--- removing $SCRIPT_DST"
+item "remove  $(shown "$SCRIPT_DST")"
 if [ "$PIN_DRY_RUN" = "1" ]; then
     echo "[dry-run] no changes made"
     exit 0
 fi
-confirm "Proceed with the removal?" || { log "removal cancelled"; exit 3; }
+confirm "Proceed?" || { log "removal cancelled"; exit 3; }
 backup_file "$SCRIPT_DST"
 rm -f "$SCRIPT_DST"
-log "removed $SCRIPT_DST"
+log "qga-ps removed$(backup_where)"

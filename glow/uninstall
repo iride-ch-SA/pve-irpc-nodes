@@ -20,7 +20,7 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-echo "--- APT plan"
+item "remove  Debian package $PKG"
 rc=0
 apt_plan remove "$work/plan" || rc=$?
 [ "$rc" -eq 0 ] || exit "$rc"
@@ -29,11 +29,11 @@ if [ "$PIN_DRY_RUN" = "1" ]; then
     echo "[dry-run] no changes made"
     exit 0
 fi
-confirm "Remove $PKG?" || { log "removal cancelled"; exit 3; }
+confirm "Proceed?" || { log "removal cancelled"; exit 3; }
 
 if [ -n "$S" ]; then
     rm -f "$SANDBOX_MARK"
 else
-    DEBIAN_FRONTEND=noninteractive apt-get purge -y "$PKG"
+    DEBIAN_FRONTEND=noninteractive quietly apt-get purge -y -q "$PKG" || { err "apt-get purge $PKG failed"; exit 1; }
 fi
 log "$PKG removed (user files such as ~/.config/glow are not touched)"

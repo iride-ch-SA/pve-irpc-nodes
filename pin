@@ -19,13 +19,14 @@ Usage: pin <command> [arguments]
   update [--ref <tag|branch>]    update the clone to the latest tag (default branch
                                  if there are no tags), or to the given ref
   list                           available tools
-  status [<tool>]                check result and state recorded at installation
-  install <tool> [--dry-run] [--yes] [--update-lists] [tool options]
+  status [<tool>]                one line per tool; with <tool>, every check
+  install <tool> [--dry-run] [--yes] [--diff] [--update-lists] [tool options]
                                  checks platform and dependencies first: missing ones
                                  are proposed for installation; if they are not
                                  installed, the tool is not installed either
-  uninstall <tool> [--dry-run] [--yes] [tool options]
+  uninstall <tool> [--dry-run] [--yes] [--diff] [tool options]
                                  dependencies are left in place
+  --diff                         also show the full diff of every file changed
   version                        ref and commit of the clone
 
 Options not recognised by pin are passed to the tool script.
@@ -84,24 +85,24 @@ tool_installed() {
     tool_env "$1" "$PIN_ROOT/$1/check" >/dev/null 2>&1
 }
 
-# deps_report <tool> [tool options]: dependency lines ("ok|missing <name> <detail>") on stdout.
+# deps_report <tool> [tool options]: dependency lines ("ok|missing  <name> (<kind>)") on stdout.
 # 0 if all present, 1 if something is missing, other codes if the check itself failed.
 deps_report() {
     local t=$1 p d rc=0 missing=0; shift
     for d in $TOOL_DEPENDS_TOOLS; do
         require_tool "$d"
         if tool_installed "$d"; then
-            echo "ok       dependency $d (pve-irpc-nodes tool)"
+            echo "ok       $d (pin tool)"
         else
-            echo "missing  dependency $d (pve-irpc-nodes tool, installed with pin)"
+            echo "missing  $d (pin tool)"
             missing=1
         fi
     done
     for p in $(tool_apt_deps "$t"); do
         if apt_installed "$p"; then
-            echo "ok       dependency $p (Debian package)"
+            echo "ok       $p (Debian package)"
         else
-            echo "missing  dependency $p (Debian package)"
+            echo "missing  $p (Debian package)"
             missing=1
         fi
     done
@@ -116,17 +117,18 @@ deps_report() {
     return "$missing"
 }
 
-# deps_ensure <tool> [tool options]: before install. Shows what is missing and the plan; with
-# confirmation installs it. 0 all present (or dry-run), 3 cancelled, 1 error, 2 not installable.
+# deps_ensure <tool> [tool options]: before install. Lists what is missing; with confirmation installs
+# it. 0 all present (or dry-run), 3 cancelled, 1 error, 2 not installable.
 deps_ensure() {
-    local t=$1 rc=0 apt_missing_list d tools_missing=""; shift
-    echo "--- dependencies of $t"
-    deps_report "$t" "$@" || rc=$?
+    local t=$1 rc=0 report apt_missing_list d tools_missing=""; shift
+    report=$(deps_report "$t" "$@") || rc=$?
     case $rc in
         0) return 0 ;;
         1) ;;
-        *) err "dependency check of $t failed (code $rc)"; return 1 ;;
+        *) printf '%s\n' "$report"; err "dependency check of $t failed (code $rc)"; return 1 ;;
     esac
+    echo "Missing dependencies:"
+    printf '%s\n' "$report" | sed -n 's/^missing  */  /p'
     for d in $TOOL_DEPENDS_TOOLS; do
         tool_installed "$d" || tools_missing="$tools_missing $d"
     done
@@ -135,28 +137,28 @@ deps_ensure() {
     apt_missing_list=${apt_missing_list% }
     if [ -n "$apt_missing_list" ]; then
         [ "${PIN_UPDATE_LISTS:-0}" != "1" ] || apt_update_lists
-        echo "--- APT plan for: $apt_missing_list"
         rc=0
         # shellcheck disable=SC2086
         apt_install_plan "$PIN_WORK/apt-plan" $apt_missing_list || rc=$?
         [ "$rc" -eq 0 ] || return "$rc"
     fi
     if [ "$PIN_DRY_RUN" = "1" ]; then
-        echo "[dry-run] dependencies missing: the installation would first ask to install them"
+        echo "[dry-run] they would be installed first, after confirmation"
         return 0
     fi
-    if ! confirm "Install the missing dependencies of $t?"; then
-        log "dependencies not installed: installation of $t cancelled"
+    if ! confirm "Install them?"; then
+        log "dependencies not installed: $t not installed"
         return 3
     fi
     if [ -n "$apt_missing_list" ]; then
+        echo "Installing $apt_missing_list..."
         # shellcheck disable=SC2086
         apt_install $apt_missing_list || { err "installation of $apt_missing_list failed"; return 1; }
     fi
     # Tools: already confirmed together with the other dependencies.
     for d in $tools_missing; do
-        log "installing the tool $d, dependency of $t"
-        PIN_YES=1 PIN_DRY_RUN=0 "$PIN_ROOT/pin" install "$d" || { err "installation of the tool $d failed"; return 1; }
+        echo "Installing $d..."
+        PIN_YES=1 PIN_DRY_RUN=0 quietly "$PIN_ROOT/pin" install "$d" || { err "installation of $d failed"; return 1; }
     done
     if [ -x "$PIN_ROOT/$t/deps" ]; then
         rc=0
@@ -164,9 +166,9 @@ deps_ensure() {
         [ "$rc" -eq 0 ] || { err "dependencies of $t not installed (code $rc)"; [ "$rc" -eq 2 ] && return 2; return 1; }
     fi
     rc=0
-    deps_report "$t" "$@" >/dev/null || rc=$?
-    [ "$rc" -eq 0 ] || { err "dependencies of $t still missing after installation"; return 1; }
-    log "dependencies of $t installed"
+    report=$(deps_report "$t" "$@") || rc=$?
+    [ "$rc" -eq 0 ] || { printf '%s\n' "$report" | grep -v '^ok'; err "dependencies of $t still missing after installation"; return 1; }
+    echo "Dependencies installed."
 }
 
 require_tool() {
@@ -179,7 +181,7 @@ cmd_version() {
 }
 
 cmd_update() {
-    local ref="" target
+    local ref="" target before t recorded
     while [ $# -gt 0 ]; do
         case "$1" in
             --ref) ref=${2:-}; [ -n "$ref" ] || { err "--ref without a value"; exit 2; }; shift 2 ;;
@@ -195,6 +197,7 @@ cmd_update() {
     fi
     # --force and --prune-tags: tags follow the origin, also after switching to another repository
     # where the same tag points to the release commit rather than to the development one.
+    before=$(current_commit)
     git_root fetch --quiet --tags --prune --prune-tags --force origin
     if [ -z "$ref" ]; then
         ref=$(latest_tag)
@@ -202,7 +205,7 @@ cmd_update() {
             ref=$(git_root symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null || true)
             ref=${ref#origin/}
             [ -n "$ref" ] || { err "no vX.Y.Z tag and no default branch known: pass --ref"; exit 2; }
-            log "no vX.Y.Z tag: following the default branch $ref"
+            note "no vX.Y.Z tag: following the default branch $ref"
         fi
     fi
     if git_root rev-parse -q --verify "refs/remotes/origin/$ref^{commit}" >/dev/null; then
@@ -214,7 +217,18 @@ cmd_update() {
         exit 2
     fi
     git_root checkout --quiet --detach "$target"
-    log "clone checked out at $ref ($(current_commit))"
+    if [ "$(current_commit)" = "$before" ]; then
+        log "pin already up to date: $ref ($before)"
+        return 0
+    fi
+    log "pin updated: $ref, $before -> $(current_commit)"
+    # Installed tools with a new version: the files change only with pin install.
+    for t in $(tools); do
+        [ -f "$PIN_STATE_DIR/$t" ] || continue
+        recorded=$(sed -n 's/^version=//p' "$PIN_STATE_DIR/$t")
+        tool_conf "$t"
+        [ "$recorded" = "$TOOL_VERSION" ] || item "$t $recorded -> $TOOL_VERSION: pin install $t"
+    done
 }
 
 cmd_list() {
@@ -226,35 +240,52 @@ cmd_list() {
     done
 }
 
+# status_line <tool>: sets RESULT_CODE and RESULT_TEXT from the check of the tool and its dependencies;
+# CHECK_OUT holds the lines of both.
+status_line() {
+    local t=$1 rc=0 drc=0 out dout recorded=""
+    out=$(tool_env "$t" "$PIN_ROOT/$t/check" 2>&1) || rc=$?
+    dout=$(deps_report "$t" 2>&1) || drc=$?
+    CHECK_OUT=$(printf '%s\n%s\n' "$out" "$dout" | sed '/^$/d')
+    [ -z "$PIN_SYSROOT" ] || CHECK_OUT=${CHECK_OUT//"$PIN_SYSROOT"/}
+    [ ! -f "$PIN_STATE_DIR/$t" ] || recorded=$(sed -n 's/^version=//p' "$PIN_STATE_DIR/$t")
+    case $rc in
+        0) RESULT_TEXT="installed" ;;
+        1) RESULT_TEXT="not installed" ;;
+        2) RESULT_TEXT="installed, differs from this version: pin install $t" ;;
+        *) RESULT_TEXT="check failed (code $rc)" ;;
+    esac
+    if [ "$rc" -eq 0 ] && [ "$drc" -ne 0 ]; then
+        RESULT_TEXT="installed, dependencies missing: pin install $t"
+        rc=2
+    elif [ "$rc" -eq 0 ] && [ -n "$recorded" ] && [ "$recorded" != "$TOOL_VERSION" ]; then
+        RESULT_TEXT="installed (as $recorded, files unchanged)"
+    fi
+    RESULT_CODE=$rc
+}
+
 cmd_status() {
-    local t rc drc out list worst=0
-    if [ -n "${1:-}" ]; then require_tool "$1"; list=$1; else list=$(tools); fi
-    for t in $list; do
+    local t worst=0
+    if [ -n "${1:-}" ]; then
+        require_tool "$1"; t=$1
         tool_conf "$t"
-        printf '== %s %s\n' "$t" "$TOOL_VERSION"
+        status_line "$t"
+        printf '%s %s: %s\n' "$t" "$TOOL_VERSION" "$RESULT_TEXT"
         if [ -f "$PIN_STATE_DIR/$t" ]; then
-            sed 's/^/   recorded: /' "$PIN_STATE_DIR/$t"
-        else
-            echo "   recorded: no installation through pin"
+            item "$(sed -n 's/^version=/installed by pin: /p' "$PIN_STATE_DIR/$t"), $(sed -n 's/^date=//p' "$PIN_STATE_DIR/$t")$(sed -n 's/^options=\(..*\)/, options \1/p' "$PIN_STATE_DIR/$t")"
         fi
-        rc=0
-        out=$(tool_env "$t" "$PIN_ROOT/$t/check" 2>&1) || rc=$?
-        [ -z "$out" ] || printf '%s\n' "$out" | sed 's/^/   /'
-        drc=0
-        out=$(deps_report "$t" 2>&1) || drc=$?
-        [ -z "$out" ] || printf '%s\n' "$out" | sed 's/^/   /'
-        if [ "$rc" -eq 0 ] && [ "$drc" -ne 0 ]; then
-            echo "   result: installed but dependencies missing (pin install $t proposes them)"
-            rc=2
-        else
-            case $rc in
-            0) echo "   result: installed and consistent" ;;
-            1) echo "   result: not installed" ;;
-            2) echo "   result: installed but diverging" ;;
-            *) echo "   result: check failed (code $rc)" ;;
-            esac
+        printf '%s\n' "$CHECK_OUT" | sed 's/^/  /'
+        return "$RESULT_CODE"
+    fi
+    for t in $(tools); do
+        tool_conf "$t"
+        status_line "$t"
+        printf '%-15s %-7s %s\n' "$t" "$TOOL_VERSION" "$RESULT_TEXT"
+        # Only what needs attention, for installed tools.
+        if [ "$RESULT_CODE" -ne 1 ]; then
+            printf '%s\n' "$CHECK_OUT" | grep -E '^(missing|differs) ' | sed 's/^/    /' || true
         fi
-        [ "$rc" -le "$worst" ] || worst=$rc
+        [ "$RESULT_CODE" -le "$worst" ] || worst=$RESULT_CODE
     done
     return "$worst"
 }
@@ -282,6 +313,7 @@ cmd_action() {
             --dry-run) PIN_DRY_RUN=1 ;;
             --yes|-y) PIN_YES=1 ;;
             --update-lists) PIN_UPDATE_LISTS=1 ;;
+            --diff) PIN_DIFF=1 ;;
             *) extra+=("$1") ;;
         esac
         shift
@@ -292,16 +324,21 @@ cmd_action() {
         require_platform "$TOOL_PLATFORMS" || exit 2
     fi
     PIN_BACKUP_DIR="$PIN_BACKUP_BASE/$(date +%Y%m%d-%H%M%S)-$t"
-    export PIN_DRY_RUN PIN_YES PIN_BACKUP_DIR PIN_UPDATE_LISTS
+    export PIN_DRY_RUN PIN_YES PIN_BACKUP_DIR PIN_UPDATE_LISTS PIN_DIFF
     local mode=""
-    [ "$PIN_DRY_RUN" = "1" ] && mode=", dry-run"
-    log "$action $t $TOOL_VERSION from $(current_ref) ($(current_commit))${extra[*]:+, options: ${extra[*]}}$mode"
+    [ "$PIN_DRY_RUN" = "1" ] && mode=" (dry-run)"
+    echo "$action $t $TOOL_VERSION$mode"
+    note "$action $t $TOOL_VERSION from $(current_ref) ($(current_commit))${extra[*]:+, options: ${extra[*]}}$mode"
     if [ "$action" = install ]; then
-        deps_ensure "$t" ${extra[@]+"${extra[@]}"} || { rc=$?; log "install $t ended with code $rc"; return "$rc"; }
+        deps_ensure "$t" ${extra[@]+"${extra[@]}"} || rc=$?
     fi
-    tool_env "$t" "$PIN_ROOT/$t/$action" ${extra[@]+"${extra[@]}"} || rc=$?
+    [ "$rc" -ne 0 ] || tool_env "$t" "$PIN_ROOT/$t/$action" ${extra[@]+"${extra[@]}"} || rc=$?
     if [ "$rc" -ne 0 ] || [ "$PIN_DRY_RUN" = "1" ]; then
-        [ "$rc" -eq 0 ] || log "$action $t ended with code $rc"
+        case $rc in
+            0) ;;
+            3) note "$action $t cancelled" ;;
+            *) err "$action $t failed (code $rc)" ;;
+        esac
         return "$rc"
     fi
     if [ "$action" = install ]; then
@@ -317,7 +354,7 @@ cmd_action() {
     else
         rm -f "$PIN_STATE_DIR/$t"
     fi
-    log "$action $t completed"
+    note "$action $t completed"
 }
 
 main() {

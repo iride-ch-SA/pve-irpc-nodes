@@ -26,20 +26,14 @@ require_root || exit 2
 
 installed=$(pkg_version)
 if [ -n "$installed" ]; then
-    log "$PKG $installed already installed: no changes"
+    echo "$PKG $installed already installed: no changes"
     exit 0
 fi
 
 # APT lists: refreshed only on request. apt-get update may fail because of the pve-enterprise or
 # pbs-enterprise repository without a subscription even when the Debian repositories answer: the error is
 # tolerated, what counts is the candidate afterwards.
-if [ "$update_lists" -eq 1 ] && [ -z "$S" ]; then
-    if [ "$PIN_DRY_RUN" = "1" ]; then
-        echo "[dry-run] apt-get update"
-    else
-        apt-get update || warn "apt-get update ended with an error: continuing with the lists available"
-    fi
-fi
+[ "$update_lists" -ne 1 ] || apt_update_lists
 
 candidate=$(pkg_candidate)
 if [ -z "$candidate" ]; then
@@ -47,7 +41,7 @@ if [ -z "$candidate" ]; then
     exit 2
 fi
 
-echo "--- APT plan for $PKG $candidate"
+item "new     Debian package $PKG $candidate"
 rc=0
 apt_plan install "$work/plan" || rc=$?
 [ "$rc" -eq 0 ] || exit "$rc"
@@ -56,13 +50,13 @@ if [ "$PIN_DRY_RUN" = "1" ]; then
     echo "[dry-run] no changes made"
     exit 0
 fi
-confirm "Install $PKG $candidate?" || { log "installation cancelled"; exit 3; }
+confirm "Proceed?" || { log "installation cancelled"; exit 3; }
 
 if [ -n "$S" ]; then
     mkdir -p "$(dirname "$SANDBOX_MARK")"
     echo "$candidate" > "$SANDBOX_MARK"
 else
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$PKG"
+    DEBIAN_FRONTEND=noninteractive quietly apt-get install -y -q --no-install-recommends "$PKG" || { err "apt-get install $PKG failed"; exit 1; }
 fi
 installed=$(pkg_version)
 [ -n "$installed" ] || { err "$PKG not installed after apt-get"; exit 1; }

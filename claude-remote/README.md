@@ -33,9 +33,17 @@ boot.
     (`--claude-channel latest|stable|<version>`). With `--claude-bin` pointing elsewhere, `pin` only
     checks the path and refuses to continue if it is missing.
 - After installing Claude Code, once and interactively, from the web shell or SSH:
-  `claude-remote login` (sign in), `cd /root/claude && claude` (accept the folder trust prompt, then
-  `/exit`), `claude-remote start`. `pin install` prints these steps when the login is missing;
-  `claude-remote start` refuses with the same steps while not signed in or expired.
+  1. `claude-remote login` (sign in);
+  2. `cd /root/claude && claude` (accept the folder trust prompt, then `/exit`);
+  3. `claude-remote start`;
+  4. `claude-remote attach`, answer yes to the question "Enable Remote Control?", detach with Ctrl+Q.
+
+  `claude-remote first-steps` prints them; `pin install` prints them when the login is missing;
+  `claude-remote start` refuses with the same steps while not signed in or expired. After a start,
+  until Claude Code has recorded the answer to "Enable Remote Control?", `start` reminds step 4. It
+  reads the key `remoteDialogSeen` in `/root/.claude.json` (not documented; inference from Claude Code
+  2.1.353, probability medium: it may change in a later version, and then the reminder is printed at
+  every start). The key is never written.
 - Network access from the host to the Anthropic services (at least `api.anthropic.com`, `claude.ai`,
   `platform.claude.com`, `downloads.claude.ai`; list in the Claude Code network configuration
   documentation).
@@ -57,7 +65,7 @@ boot.
 - Claude's output goes to the dtach terminal, not to the journal; `journalctl -u claude-remote` only shows
   the dtach result.
 
-Commands: `start`, `stop`, `restart`, `status`, `attach`, `login`, `login-status`, `help` — see
+Commands: `start`, `stop`, `restart`, `status`, `attach`, `login`, `login-status`, `first-steps`, `help` — see
 `man claude-remote`.
 
 ### Login of Claude Code
@@ -101,7 +109,7 @@ renewal, an abandoned login leaves the credentials unchanged.
 ## Installation
 
 ```sh
-pin install claude-remote --dry-run          # diff, no changes
+pin install claude-remote --dry-run          # plan, no changes (--diff: file contents)
 pin install claude-remote                    # confirm
 pin status claude-remote
 ```
@@ -110,7 +118,8 @@ Options: `--no-banner`, `--workdir <dir>` (default `/root/claude`), `--claude-bi
 `--claude-channel latest|stable|<version>` (only used if Claude Code is installed by `pin`), and the pin
 option `--update-lists`.
 An existing banner block is replaced in place by the current one. Installing or updating while
-claude-remote is running does not affect the running instance.
+claude-remote is running does not affect the running instance: `pin install` says so and
+`claude-remote restart` applies the new version.
 
 Manual installation: copy `claude-remote` (0755) and `claude-remote.8` (0644) to the paths above, run
 `mandb -q`, and append `bashrc-block` to `/root/.bashrc` if the banner is wanted.
@@ -174,6 +183,17 @@ Facts, 2026-12-23, version 0.5.0. Reported by the operator on a second Proxmox V
 the end of `pin install`. Sandbox: link created, reported missing (status 2) and recreated, an
 existing file left alone with a warning, link removed by `uninstall`.
 
+Facts, 2026-12-23, version 0.6.0. Reported by the operator: after the steps of 0.5.0 a first
+`claude-remote attach` was needed to answer "Enable Remote Control?", and the output of `pin update`
+and `pin install` was too long (the full diff of the script, of the man page and of `.bashrc`, the APT
+output). Changes: step 4 in the first steps, `first-steps` command, reminder after `start` while
+`remoteDialogSeen` is not set, `status` in two lines, start failure without the journal dump; in `pin`
+and in every tool, plan lines instead of diffs (`--diff` to see them), quiet APT and installer.
+Sandbox: a fresh `pin install claude-remote --yes` with every dependency missing went from 453 lines
+to 16; dry-run, repeated install (1 line), update of a changed script, `status`, `uninstall`, and
+`pin update` between two commits (old -> new commit, `pin install` proposed for the tool whose
+version changed); `tests/login-tests.sh` 18 cases passed.
+
 Not yet tested: the refusal of `start` (not testable on the test node while its own claude-remote is
 running); a real renewal through `claude-remote login`; installation on a Proxmox Backup Server host; the real download and run of the Claude
 Code installer through `pin`; `pin uninstall` on a real host; `shellcheck -x` (not available on the
@@ -184,7 +204,8 @@ Test procedure on a node:
 1. `pin install claude-remote --dry-run`, then `pin install claude-remote`;
 2. open a new web shell: the banner shows the state;
 3. `claude-remote start`, close the browser page, reconnect from claude.ai/code;
-4. `claude-remote attach`, Ctrl+Q; `pin status claude-remote`: consistent;
+4. `claude-remote attach` (first time: answer yes to "Enable Remote Control?"), Ctrl+Q;
+   `pin status claude-remote`: consistent;
 5. `claude-remote stop` from the web shell, `pin uninstall claude-remote`, `pin status`: not installed.
 
 ## Rollback

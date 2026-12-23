@@ -20,16 +20,19 @@ if [ -z "$S" ]; then
     [ "$fail" -eq 0 ] || exit 2
 fi
 
-if show_diff "$SCRIPT_DST" "$SCRIPT_SRC" && [ "$(file_mode "$SCRIPT_DST")" = "0755" ]; then
-    log "qga-ps already installed as proposed: no changes"
-    exit 0
+if plan_file "$SCRIPT_DST" "$SCRIPT_SRC" "command $(shown "$SCRIPT_DST")"; then
+    if [ "$(file_mode "$SCRIPT_DST")" = "0755" ]; then
+        echo "qga-ps $(tool_version) already installed: no changes"
+        exit 0
+    fi
+    item "mode    $(shown "$SCRIPT_DST") 0755"
 fi
 if [ "$PIN_DRY_RUN" = "1" ]; then
     echo "[dry-run] no changes made"
     exit 0
 fi
-confirm "Proceed with the installation?" || { log "installation cancelled"; exit 3; }
+confirm "Proceed?" || { log "installation cancelled"; exit 3; }
 
 [ ! -e "$SCRIPT_DST" ] || backup_file "$SCRIPT_DST"
 install_file "$SCRIPT_SRC" "$SCRIPT_DST" 0755
-log "qga-ps installed"
+log "qga-ps $(tool_version) installed$(backup_where)"

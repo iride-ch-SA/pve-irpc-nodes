@@ -46,9 +46,11 @@ is_proxmox || die 2 "neither pve-manager nor proxmox-backup-server installed: no
 # repository without a subscription (401) even when the Debian repositories answer: the error is tolerated, what counts
 # is the result of apt-get install. The repository configuration is left untouched.
 if ! command -v git >/dev/null 2>&1; then
-    log "git not found: installing"
-    apt-get update || log "apt-get update ended with an error (expected without a subscription): continuing"
-    DEBIAN_FRONTEND=noninteractive apt-get install -y git || die 1 "git installation failed"
+    log "git not found: installing it"
+    out=$(mktemp)
+    apt-get -q update > "$out" 2>&1 || log "apt-get update reported errors (normal for an enterprise repository without subscription): continuing"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q git > "$out" 2>&1 || { tail -n 15 "$out" >&2; rm -f "$out"; die 1 "git installation failed"; }
+    rm -f "$out"
 fi
 
 same_repo() {

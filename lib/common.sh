@@ -5,6 +5,8 @@
 PIN_LOG_TAG="pin"
 : "${PIN_DRY_RUN:=0}"
 : "${PIN_YES:=0}"
+# 1: install and uninstall show the unified diff of every file they change (pin --diff).
+: "${PIN_DIFF:=0}"
 
 # Root of system paths. Empty on the node; set only for sandbox tests.
 : "${PIN_SYSROOT:=}"
@@ -17,9 +19,44 @@ journal() {
     return 0
 }
 
+# Output. The operator reads a short plan, one confirmation and one result line; details (paths of
+# backups, single files written, sizes, checksums) go to the journal only, with note.
 log() {
     printf '%s\n' "$*"
     journal "$*"
+}
+
+# note message: to the journal only.
+note() {
+    journal "$*"
+}
+
+# item text: one line of a plan, indented, on screen only.
+item() {
+    printf '  %s\n' "$*"
+}
+
+# tool_version: TOOL_VERSION of the tool being run (PIN_TOOL_DIR).
+tool_version() {
+    (TOOL_VERSION=""; . "$PIN_TOOL_DIR/tool.conf"; echo "$TOOL_VERSION")
+}
+
+# shown path: the path without the sandbox prefix, as it is on the node.
+shown() {
+    printf '%s\n' "${1#"$PIN_SYSROOT"}"
+}
+
+# quietly cmd args...: runs the command with its output in a temporary file; on failure prints the
+# last lines of that output. Return code of the command.
+quietly() {
+    local out rc=0
+    out=$(mktemp)
+    "$@" > "$out" 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        tail -n 15 "$out" | sed 's/^/  | /' >&2
+    fi
+    rm -f "$out"
+    return "$rc"
 }
 
 warn() {
@@ -117,24 +154,40 @@ backup_file() {
     [ -n "${PIN_BACKUP_DIR:-}" ] || { err "PIN_BACKUP_DIR not set"; return 1; }
     rel=${src#"$PIN_SYSROOT"}
     dst="${PIN_BACKUP_DIR%/}/${rel#/}"
-    if [ "$PIN_DRY_RUN" = "1" ]; then
-        printf '[dry-run] backup %s -> %s\n' "$src" "$dst"
-        return 0
-    fi
+    [ "$PIN_DRY_RUN" != "1" ] || return 0
     mkdir -p "$(dirname "$dst")"
     cp -a "$src" "$dst"
-    log "backup $src -> $dst"
+    note "backup $src -> $dst"
 }
 
-# show_diff current proposed: unified diff; 0 if identical, 1 if different.
+# show_diff current proposed: 0 if identical, 1 if different or missing. The unified diff is printed
+# only with PIN_DIFF=1.
 show_diff() {
     local cur=$1 new=$2
-    if [ -e "$cur" ]; then
-        diff -u --label "$cur" --label "$cur (proposed)" "$cur" "$new" && return 0
-    else
-        diff -u --label "(missing)" --label "$cur (proposed)" /dev/null "$new" && return 0
+    [ -e "$cur" ] && cmp -s "$cur" "$new" && return 0
+    if [ "$PIN_DIFF" = "1" ]; then
+        if [ -e "$cur" ]; then
+            diff -u --label "$(shown "$cur")" --label "$(shown "$cur") (proposed)" "$cur" "$new" || true
+        else
+            diff -u --label "(missing)" --label "$(shown "$cur") (proposed)" /dev/null "$new" || true
+        fi
     fi
     return 1
+}
+
+# plan_file destination source [label]: if the destination is missing or differs, prints a plan line
+# ("new" or "update", then the label, by default the path) and returns 1; otherwise 0, silently.
+plan_file() {
+    local dst=$1 src=$2 label=${3:-$(shown "$1")}
+    [ -e "$dst" ] && cmp -s "$dst" "$src" && return 0
+    if [ -e "$dst" ]; then item "update  $label"; else item "new     $label"; fi
+    show_diff "$dst" "$src" || true
+    return 1
+}
+
+# backup_where: " (backup: <folder>)" if this run saved files, empty otherwise.
+backup_where() {
+    [ ! -d "${PIN_BACKUP_DIR:-/nonexistent}" ] || printf ' (backup: %s)' "$(shown "$PIN_BACKUP_DIR")"
 }
 
 # install_file source destination mode: atomic installation, root:root, only if changed.
@@ -144,32 +197,26 @@ install_file() {
     if [ -f "$dst" ] && cmp -s "$src" "$dst" && [ "$(file_mode "$dst")" = "$mode" ]; then
         return 0
     fi
-    if [ "$PIN_DRY_RUN" = "1" ]; then
-        printf '[dry-run] install -m %s %s -> %s\n' "$mode" "$src" "$dst"
-        return 0
-    fi
+    [ "$PIN_DRY_RUN" != "1" ] || return 0
     mkdir -p "$(dirname "$dst")"
     tmp=$(mktemp "$(dirname "$dst")/.pin.XXXXXX")
     cat "$src" > "$tmp"
     chmod "$mode" "$tmp"
     [ -n "$PIN_SYSROOT" ] || chown root:root "$tmp"
     mv -f "$tmp" "$dst"
-    log "installed $dst ($mode)"
+    note "installed $dst ($mode)"
 }
 
 # replace_file destination new_content: atomic replacement keeping mode and owner.
 replace_file() {
     local dst=$1 new=$2 tmp
-    if [ "$PIN_DRY_RUN" = "1" ]; then
-        printf '[dry-run] replace %s\n' "$dst"
-        return 0
-    fi
+    [ "$PIN_DRY_RUN" != "1" ] || return 0
     tmp=$(mktemp "$(dirname "$dst")/.pin.XXXXXX")
     cat "$new" > "$tmp"
     chmod "$(file_mode "$dst")" "$tmp"
     [ -n "$PIN_SYSROOT" ] || chown --reference="$dst" "$tmp"
     mv -f "$tmp" "$dst"
-    log "updated $dst"
+    note "updated $dst"
 }
 
 # file_mode path: four-digit octal mode (0644).
@@ -214,15 +261,18 @@ apt_candidate() {
 # apt_update_lists: apt-get update, tolerating errors from repositories that need a subscription
 # (pve-enterprise, pbs-enterprise answer 401 without one) while the Debian repositories answer.
 apt_update_lists() {
-    if [ -n "$PIN_SYSROOT" ]; then
-        echo "[sandbox] apt-get update not called"
+    local out
+    if [ -n "$PIN_SYSROOT" ] || [ "$PIN_DRY_RUN" = "1" ]; then
+        echo "APT lists: not updated (${PIN_SYSROOT:+sandbox}${PIN_SYSROOT:-dry-run})"
         return 0
     fi
-    if [ "$PIN_DRY_RUN" = "1" ]; then
-        echo "[dry-run] apt-get update"
-        return 0
+    echo "Updating the APT lists..."
+    out=$(mktemp)
+    if ! apt-get -q update > "$out" 2>&1; then
+        warn "apt-get update reported errors (normal for an enterprise repository without subscription): continuing with the lists available"
+        grep -E '^(E|Err):' "$out" | head -n 5 | while read -r l; do note "apt-get update: $l"; done
     fi
-    apt-get update || warn "apt-get update ended with an error: continuing with the lists available"
+    rm -f "$out"
 }
 
 # apt_missing packages...: prints the packages that are not installed.
@@ -234,10 +284,11 @@ apt_missing() {
     return 0
 }
 
-# apt_install_plan out packages...: simulates apt-get install --no-install-recommends, prints the
-# Inst/Remv lines. 1 if APT fails or a package has no candidate, 2 if APT would remove anything.
+# apt_install_plan out packages...: simulates apt-get install --no-install-recommends. Prints a plan
+# line only if APT would install more than the packages asked for. 1 if APT fails or a package has no
+# candidate, 2 if APT would remove anything.
 apt_install_plan() {
-    local out=$1 p removed; shift
+    local out=$1 p removed extra; shift
     for p in "$@"; do
         [ -n "$(apt_candidate "$p")" ] || {
             err "no installation candidate for $p: rerun with --update-lists, or check the APT repositories"
@@ -245,17 +296,21 @@ apt_install_plan() {
         }
     done
     if [ -n "$PIN_SYSROOT" ]; then
-        echo "[sandbox] APT not called" > "$out"
-        cat "$out"
+        : > "$out"
         return 0
     fi
-    apt-get -s install --no-install-recommends "$@" > "$out" 2>&1 || { cat "$out" >&2; return 1; }
-    grep -E '^(Inst|Remv|Purg) ' "$out" || true
-    removed=$(grep -E '^(Remv|Purg) ' "$out" | awk '{ print $2 }' || true)
+    apt-get -s install --no-install-recommends "$@" > "$out" 2>&1 || {
+        err "APT cannot install $*:"
+        grep -E '^(E:| )' "$out" | head -n 10 | sed 's/^/  | /' >&2
+        return 1
+    }
+    removed=$(awk '/^(Remv|Purg) / { printf "%s ", $2 }' "$out")
     if [ -n "$removed" ]; then
-        err "APT would remove: $(echo "$removed" | tr '\n' ' ')- aborted"
+        err "APT would remove: ${removed}- aborted"
         return 2
     fi
+    extra=$(awk -v asked=" $* " '/^Inst / && index(asked, " " $2 " ") == 0 { printf "%s ", $2 }' "$out")
+    [ -z "$extra" ] || item "also installed by APT: ${extra% }"
 }
 
 # apt_install packages...: installs without recommended packages (marker files in a sandbox).
@@ -264,9 +319,9 @@ apt_install() {
     if [ -n "$PIN_SYSROOT" ]; then
         mkdir -p "$PIN_SANDBOX_PKG_DIR"
         for p in "$@"; do echo "0.0.0-sandbox" > "$PIN_SANDBOX_PKG_DIR/$p"; done
-        log "[sandbox] installed: $*"
+        note "[sandbox] installed: $*"
         return 0
     fi
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@"
-    log "installed packages: $*"
+    DEBIAN_FRONTEND=noninteractive quietly apt-get install -y -q --no-install-recommends "$@" || return 1
+    note "installed packages: $*"
 }

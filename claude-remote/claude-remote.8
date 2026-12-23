@@ -4,7 +4,7 @@
 claude-remote \- persistent Claude Code Remote Control on a Proxmox VE or Proxmox Backup Server host
 .SH SYNOPSIS
 .B claude-remote
-.RB [ start | stop | restart | status | attach | login | login-status | help ]
+.RB [ start | stop | restart | status | attach | login | login-status | first-steps | help ]
 .SH DESCRIPTION
 .B claude-remote
 runs
@@ -29,7 +29,13 @@ Without arguments it is the same as
 .TP
 .B start
 Starts Remote Control. Refuses while Claude Code is not signed in or the login
-has expired, and prints the steps: sign in, trust the working folder, start. Refuses to start if a
+has expired, and prints the first steps (see
+.BR first-steps ).
+On the first start on a host it reminds to answer the
+.B "Enable Remote Control?"
+question with
+.BR attach .
+Refuses to start if a
 .B claude remote
 (or
 .BR remote-control ,
@@ -47,13 +53,15 @@ followed by
 Needed after a Claude Code update.
 .TP
 .B status
-Shows the state of the systemd unit and the state of the Claude Code login
+Two lines: running (since when) or not, and the state of the Claude Code login
 (see
 .BR login-status ).
 .TP
 .B attach
 Connects the current terminal to the Remote Control terminal, to read messages
-or answer prompts (login, folder trust).
+or answer prompts (the first
+.B "Enable Remote Control?"
+question, login, folder trust).
 To detach without stopping the process:
 .B Ctrl+Q
 (configurable). While attached, that key does not reach Claude.
@@ -77,6 +85,20 @@ pasted. Reports success only if the end of the login moved forward, and warns if
 the organisation changed. Remote Control keeps running: no restart is needed.
 Refused inside a session served by claude-remote and without a terminal: run it
 from the web shell or SSH.
+.TP
+.B first-steps
+Prints what is done once on a new host, from the web shell or SSH:
+.BR "claude-remote login" ;
+.B "claude"
+in the working folder to accept the folder trust prompt, then
+.BR /exit ;
+.BR "claude-remote start" ;
+.B "claude-remote attach"
+to answer yes to
+.BR "Enable Remote Control?" ,
+then Ctrl+Q.
+.B pin install
+prints the same steps while the login is missing.
 .TP
 .B help
 Shows this page.

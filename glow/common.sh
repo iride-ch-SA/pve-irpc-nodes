@@ -37,21 +37,23 @@ pkg_candidate() {
     { apt-cache policy "$PKG" 2>/dev/null || true; } | awk '/Candidate:/ { if ($2 != "(none)") print $2 }'
 }
 
-# apt_plan action out: APT simulation (install|remove) into out; prints the Inst/Remv lines.
+# apt_plan action out: APT simulation (install|remove) into out; prints a plan line only for packages
+# APT would install besides glow.
 # Returns 2 if the plan removes any package other than $PKG.
 apt_plan() {
     local action=$1 out=$2 others
+    local extra
     if [ -n "$S" ]; then
-        echo "[sandbox] APT not called" > "$out"
-        cat "$out"
+        : > "$out"
         return 0
     fi
     if [ "$action" = install ]; then
-        apt-get -s install --no-install-recommends "$PKG" > "$out" 2>&1 || { cat "$out" >&2; return 1; }
+        apt-get -s install --no-install-recommends "$PKG" > "$out" 2>&1 || { tail -n 10 "$out" | sed 's/^/  | /' >&2; return 1; }
     else
-        apt-get -s purge "$PKG" > "$out" 2>&1 || { cat "$out" >&2; return 1; }
+        apt-get -s purge "$PKG" > "$out" 2>&1 || { tail -n 10 "$out" | sed 's/^/  | /' >&2; return 1; }
     fi
-    grep -E '^(Inst|Remv|Purg) ' "$out" || true
+    extra=$(awk -v p="$PKG" '/^Inst / && $2 != p { printf "%s ", $2 }' "$out")
+    [ -z "$extra" ] || item "also installed by APT: ${extra% }"
     others=$(grep -E '^(Remv|Purg) ' "$out" | awk '{ print $2 }' | grep -vx "$PKG" || true)
     if [ -n "$others" ]; then
         err "APT would also remove: $(echo "$others" | tr '\n' ' ')— aborted"

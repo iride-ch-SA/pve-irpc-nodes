@@ -38,19 +38,19 @@ fi
 case "$mode" in
     check)
         if claude_code_present; then
-            echo "ok       dependency Claude Code $CLAUDE_CODE_BIN"
+            echo "ok       Claude Code ($(shown "$CLAUDE_CODE_BIN"))"
             exit 0
         fi
         if [ "$CLAUDE_CODE_BIN" = "$default_bin" ]; then
-            echo "missing  dependency Claude Code $CLAUDE_CODE_BIN (official native installer $CLAUDE_INSTALL_URL, channel $channel)"
+            echo "missing  Claude Code (official installer, channel $channel)"
         else
-            echo "missing  dependency Claude Code $CLAUDE_CODE_BIN (custom path: pin cannot install it there)"
+            echo "missing  Claude Code at $(shown "$CLAUDE_CODE_BIN") (custom path: install it by hand)"
         fi
         exit 1 ;;
     install)
         claude_code_present && exit 0
         if [ "$CLAUDE_CODE_BIN" != "$default_bin" ]; then
-            err "Claude Code missing at the custom path $CLAUDE_CODE_BIN: install it there by hand"
+            err "Claude Code missing at the custom path $(shown "$CLAUDE_CODE_BIN"): install it there by hand"
             exit 2
         fi
         case "$channel" in stable|latest|[0-9]*) ;; *) err "invalid --claude-channel: $channel"; exit 2 ;; esac

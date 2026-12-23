@@ -36,9 +36,10 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-[ "$link" -eq 0 ] || echo "--- removing symlink $LINK_DST"
-for f in $present; do echo "--- removing $f"; done
+[ "$link" -eq 0 ] || item "remove  link $(shown "$LINK_DST")"
+for f in $present; do item "remove  $(shown "$f")"; done
 if [ "$block" -eq 1 ]; then
+    item "remove  state banner from $(shown "$BASHRC")"
     bashrc_without_block "$work/bashrc"
     show_diff "$BASHRC" "$work/bashrc" || true
 fi
@@ -46,16 +47,16 @@ if [ "$PIN_DRY_RUN" = "1" ]; then
     echo "[dry-run] no changes made"
     exit 0
 fi
-confirm "Proceed with the removal?" || { log "removal cancelled"; exit 3; }
+confirm "Proceed?" || { log "removal cancelled"; exit 3; }
 
 if [ "$link" -eq 1 ]; then
     rm -f "$LINK_DST"
-    log "removed symlink $LINK_DST"
+    note "removed symlink $LINK_DST"
 fi
 for f in $present; do
     backup_file "$f"
     rm -f "$f"
-    log "removed $f"
+    note "removed $f"
 done
 if [ "$block" -eq 1 ]; then
     backup_file "$BASHRC"
@@ -64,4 +65,4 @@ fi
 if [ -z "$S" ] && command -v mandb >/dev/null 2>&1; then
     mandb -q 2>/dev/null || true
 fi
-log "claude-remote removed, backup in $PIN_BACKUP_DIR"
+log "claude-remote removed$(backup_where)"
