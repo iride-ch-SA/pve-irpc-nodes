@@ -62,8 +62,10 @@ start() {
 # or store the e-mail address or tokens.
 
 # auth_json: output of claude auth status --json as root, at most 5 s.
+# stdin from /dev/null: timeout runs the command in a background process group, and Claude Code
+# touching the terminal from there is stopped (SIGTTIN/SIGTTOU) until the timeout expires.
 auth_json() {
-    HOME=/root timeout 5 "$CLAUDE_REMOTE_BIN" auth status --json 2>/dev/null || true
+    HOME=/root timeout 5 "$CLAUDE_REMOTE_BIN" auth status --json </dev/null 2>/dev/null || true
 }
 
 # json_field json key: value of "key" (string or literal) from the JSON text, empty if missing.

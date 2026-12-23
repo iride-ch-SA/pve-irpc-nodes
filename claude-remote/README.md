@@ -148,11 +148,18 @@ Facts, 2026-12-23, version 0.4.0, on a Proxmox VE 9.3 node with Claude Code 2.1.
 - `claude auth status --json` answered in 0.09 s, JSON on 18 lines with `loginExpiresAt`;
   `claude-remote login-status` with the real login: `ok`, 25 days;
 - `claude-remote login` inside the running unit refused (code 2); without a terminal refused (code 2);
-- `tests/login-tests.sh` with `tests/fake-claude` (no real login touched), 17 cases passed: ok,
+- `tests/login-tests.sh` with `tests/fake-claude` (no real login touched), 17 cases passed (18 from 0.4.1): ok,
   warning, critical, expired, not signed in, field missing, JSON on one line, no answer, hanging
   command (timeout), threshold from the configuration; renewal with a good code (end moved), with a
   wrong code (not renewed, end unchanged), from signed out, with a changed organisation; refusals
   without a terminal and inside the unit; the e-mail address never appears in the output.
+
+Facts, 2026-12-23, version 0.4.1: in 0.4.0 `login-status` run from an interactive shell (web shell)
+reported "state not readable": `timeout` runs `claude` in a background process group and Claude Code,
+with the terminal as stdin, was stopped until the timeout (exit 124; inference on the mechanism,
+probability high: SIGTTIN/SIGTTOU). Fixed by giving it `/dev/null` as stdin; reproduced and covered by
+a test case (`ttyread`) that fails on 0.4.0 and passes on 0.4.1; with the real Claude Code under a
+terminal: `ok`, 25 days.
 
 Not yet tested: a real renewal through `claude-remote login`; installation on a Proxmox Backup Server host; the real download and run of the Claude
 Code installer through `pin`; `pin uninstall` on a real host; `shellcheck -x` (not available on the

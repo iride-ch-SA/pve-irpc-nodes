@@ -42,6 +42,9 @@ state true '+20 days' nofield; ls_case "loginExpiresAt missing"     2 'end not r
 state true '+20 days' oneline; ls_case "JSON on one line"           0 '^login: ok — (19|20) days left'
 state true '+20 days' silent;  ls_case "no answer"                  2 'state not readable'
 state true '+20 days' hang;    ls_case "hanging claude (timeout)"   2 'state not readable'
+state true '+20 days' ttyread
+out=$(script -qec "$cr login-status" /dev/null </dev/null 2>&1); rc=$?
+expect "from a terminal (stdin not passed to claude)" 0 'login: ok' "$rc" "$out"
 printf 'CLAUDE_REMOTE_LOGIN_WARN_DAYS=30\n' >> "$t/defaults"
 state true '+25 days' normal;  ls_case "threshold from defaults"    1 '^login: warning'
 sed -i '/LOGIN_WARN_DAYS/d' "$t/defaults"

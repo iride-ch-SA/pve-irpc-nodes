@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # fake-claude — imitates `claude auth status --json` and `claude auth login` for the login tests.
 # State in $FAKE_CLAUDE_STATE (sourced): logged=true|false, end=<ISO 8601>, org=<id>, orgname=<name>,
-# mode=normal|nofield|oneline|hang|silent.
+# mode=normal|nofield|oneline|hang|silent|ttyread (reads the terminal if stdin is one, like a
+# program that sets terminal modes: stopped when run in a background process group).
 set -u
 # shellcheck source=/dev/null
 . "$FAKE_CLAUDE_STATE"
@@ -10,6 +11,8 @@ case "$*" in
     "auth status --json")
         case "$mode" in
             hang) sleep 30 ;;
+            ttyread) if [ -t 0 ]; then read -r _; fi
+                     printf '{\n  "loggedIn": %s,\n  "loginExpiresAt": "%s",\n  "orgId": "%s",\n  "orgName": "%s"\n}\n' "$logged" "$end" "$org" "$orgname" ;;
             silent) exit 1 ;;
             oneline) printf '{"loggedIn": %s, "authMethod": "claude.ai", "loginExpiresAt": "%s", "email": "someone@example.invalid", "orgId": "%s", "orgName": "%s"}\n' "$logged" "$end" "$org" "$orgname" ;;
             nofield) printf '{\n  "loggedIn": %s,\n  "authMethod": "claude.ai",\n  "email": "someone@example.invalid",\n  "orgId": "%s",\n  "orgName": "%s"\n}\n' "$logged" "$org" "$orgname" ;;
