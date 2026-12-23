@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# claude-remote/deps — dependencies that are not Debian packages: Claude Code.
+# Called by pin: deps check|install [tool options]. The Debian packages (TOOL_DEPENDS_APT) are
+# handled by pin itself; pin asks for confirmation before calling install.
+# check: lines "ok|missing <name> <detail>", code 0 all present, 1 something missing.
+# install: code 0 done, 1 error, 2 cannot be installed by pin.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+
+mode=${1:-}
+[ $# -eq 0 ] || shift
+claude_bin="" channel=stable
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --claude-bin) claude_bin=${2:-}; shift 2 ;;
+        --claude-bin=*) claude_bin=${1#--claude-bin=}; shift ;;
+        --claude-channel) channel=${2:-}; shift 2 ;;
+        --claude-channel=*) channel=${1#--claude-channel=}; shift ;;
+        --workdir) shift 2 ;;
+        *) shift ;;
+    esac
+done
+default_bin="${PIN_SYSROOT}/root/.local/bin/claude"
+CLAUDE_CODE_BIN="${claude_bin:+${PIN_SYSROOT}$claude_bin}"
+: "${CLAUDE_CODE_BIN:=$default_bin}"
+# Without --claude-bin, a path recorded in /etc/default/claude-remote by an earlier install counts.
+if [ -z "$claude_bin" ] && [ -r "${PIN_SYSROOT}/etc/default/claude-remote" ]; then
+    # shellcheck source=/dev/null
+    recorded=$(CLAUDE_REMOTE_BIN=""; . "${PIN_SYSROOT}/etc/default/claude-remote"; echo "$CLAUDE_REMOTE_BIN")
+    [ -z "$recorded" ] || CLAUDE_CODE_BIN="${PIN_SYSROOT}$recorded"
+fi
+# shellcheck source=lib/claude-code.sh
+. "$PIN_ROOT/lib/claude-code.sh"
+
+case "$mode" in
+    check)
+        if claude_code_present; then
+            echo "ok       dependency Claude Code $CLAUDE_CODE_BIN"
+            exit 0
+        fi
+        if [ "$CLAUDE_CODE_BIN" = "$default_bin" ]; then
+            echo "missing  dependency Claude Code $CLAUDE_CODE_BIN (official native installer $CLAUDE_INSTALL_URL, channel $channel)"
+        else
+            echo "missing  dependency Claude Code $CLAUDE_CODE_BIN (custom path: pin cannot install it there)"
+        fi
+        exit 1 ;;
+    install)
+        claude_code_present && exit 0
+        if [ "$CLAUDE_CODE_BIN" != "$default_bin" ]; then
+            err "Claude Code missing at the custom path $CLAUDE_CODE_BIN: install it there by hand"
+            exit 2
+        fi
+        case "$channel" in stable|latest|[0-9]*) ;; *) err "invalid --claude-channel: $channel"; exit 2 ;; esac
+        claude_code_install "$channel" || exit 1 ;;
+    *)
+        err "usage: deps check|install [tool options]"
+        exit 2 ;;
+esac

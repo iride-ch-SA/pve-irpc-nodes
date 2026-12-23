@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # claude-remote/check — state of the claude-remote installation.
 # Codes: 0 installed and consistent, 1 not installed, 2 installed but diverging.
+# Dependencies (dtach, curl, Claude Code) are reported by pin status, not here.
 set -euo pipefail
 
 : "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
@@ -53,11 +54,6 @@ if [ -e "$DEFAULTS" ]; then
     echo "info     configuration $DEFAULTS present"
 fi
 if [ -z "$S" ]; then
-    [ -x /usr/bin/dtach ] || { echo "missing  /usr/bin/dtach"; diverging=1; }
-    bin=/root/.local/bin/claude
-    # shellcheck source=/dev/null
-    [ ! -r "$DEFAULTS" ] || bin=$(CLAUDE_REMOTE_BIN=$bin; . "$DEFAULTS"; echo "$CLAUDE_REMOTE_BIN")
-    if [ -x "$bin" ]; then echo "info     Claude Code $bin present"; else echo "info     Claude Code $bin not found"; fi
     if unit_active; then echo "info     claude-remote running"; else echo "info     claude-remote not running"; fi
 fi
 

@@ -1,7 +1,7 @@
 .\" claude-remote(8) — pve-irpc-nodes, tool claude-remote
-.TH CLAUDE-REMOTE 8 "2026-12-20" "pve-irpc-nodes" "Proxmox VE node administration"
+.TH CLAUDE-REMOTE 8 "2026-12-23" "pve-irpc-nodes" "Proxmox host administration"
 .SH NAME
-claude-remote \- persistent Claude Code Remote Control on a Proxmox VE node
+claude-remote \- persistent Claude Code Remote Control on a Proxmox VE or Proxmox Backup Server host
 .SH SYNOPSIS
 .B claude-remote
 .RB [ start | stop | restart | status | attach | help ]
@@ -11,7 +11,7 @@ runs
 .B claude remote-control
 in the working folder (default
 .IR /root/claude )
-so that it keeps running after the Proxmox VE web shell is closed or the page
+so that it keeps running after the Proxmox web shell is closed or the page
 is changed. Sessions are used from
 .I https://claude.ai/code
 or the Claude app.

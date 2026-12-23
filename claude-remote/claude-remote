@@ -1,7 +1,7 @@
 #!/bin/bash
-# claude-remote — persistent Claude Code Remote Control on a Proxmox VE node.
+# claude-remote — persistent Claude Code Remote Control on a Proxmox VE or Proxmox Backup Server host.
 # Runs `claude remote-control` in a transient systemd unit (no unit file installed, not restarted
-# at boot) inside a dtach terminal, so that it survives closing the Proxmox VE web shell.
+# at boot) inside a dtach terminal, so that it survives closing the Proxmox web shell.
 # Usage: claude-remote start|stop|restart|status|attach|help   (man claude-remote)
 # Installed by pin (pve-irpc-nodes, tool claude-remote).
 set -euo pipefail

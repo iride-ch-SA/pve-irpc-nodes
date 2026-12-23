@@ -3,6 +3,8 @@
 # /etc/default/claude-remote and the state banner in /root/.bashrc.
 # Called by pin: pin install claude-remote [--dry-run] [--yes] [--no-banner]
 #                                          [--workdir <dir>] [--claude-bin <path>]
+#                                          [--claude-channel stable|latest|<version>]
+# Dependencies (dtach, curl, Claude Code) are checked and installed by pin before this script.
 # Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
 set -euo pipefail
 
@@ -20,6 +22,8 @@ while [ $# -gt 0 ]; do
         --workdir=*) workdir=${1#--workdir=}; shift ;;
         --claude-bin) claude_bin=${2:-}; [ -n "$claude_bin" ] || { err "--claude-bin without a value"; exit 2; }; shift 2 ;;
         --claude-bin=*) claude_bin=${1#--claude-bin=}; shift ;;
+        --claude-channel) shift 2 ;;      # used by deps only
+        --claude-channel=*) shift ;;
         *) err "unknown option for claude-remote install: $1"; exit 2 ;;
     esac
 done
@@ -31,12 +35,14 @@ trap 'rm -rf "$work"' EXIT
 require_root || exit 2
 if [ -z "$S" ]; then
     fail=0
-    [ -x /usr/bin/dtach ] || { err "/usr/bin/dtach missing (dependency of pve-manager)"; fail=1; }
+    if [ "$PIN_DRY_RUN" != "1" ]; then
+        [ -x /usr/bin/dtach ] || { err "/usr/bin/dtach missing (Debian package dtach)"; fail=1; }
+    fi
     command -v systemd-run >/dev/null 2>&1 || { err "systemd-run missing"; fail=1; }
     command -v man >/dev/null 2>&1 || warn "man not installed: the man page is installed but cannot be read"
     [ "$fail" -eq 0 ] || exit 2
     bin=${claude_bin:-/root/.local/bin/claude}
-    [ -x "$bin" ] || warn "Claude Code not found at $bin: install it before 'claude-remote start'"
+    [ -x "$bin" ] || [ "$PIN_DRY_RUN" = "1" ] || warn "Claude Code not found at $bin"
     dir=${workdir:-/root/claude}
     [ -d "$dir" ] || warn "working folder $dir does not exist: create it before 'claude-remote start'"
 fi

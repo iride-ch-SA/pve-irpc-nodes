@@ -1,19 +1,20 @@
 # pve-irpc-nodes
 
-General-purpose tools for iride.ch SA **Proxmox VE nodes**, meant to be installed on any node: nothing in
-this repository is specific to a node, a customer or a network.
+General-purpose tools for iride.ch SA **Proxmox hosts** — Proxmox VE nodes and Proxmox Backup Server
+hosts —, meant to be installed on any host: nothing in this repository is specific to a host, a customer
+or a network. Each tool declares the platforms it supports.
 
-Every tool solves one operational gap of a standard Proxmox VE installation and can be installed,
+Every tool solves one operational gap of a standard Proxmox installation and can be installed,
 checked, updated and removed with the same command, `pin`, following the model of
 [`pve-micro-nodes`](https://github.com/iride-ch-SA/pve-micro-nodes) and its `pmn`.
 
 ## Tools
 
-| Tool | Problem | Status |
-|---|---|---|
-| [`claude-remote`](claude-remote/README.md) | `claude remote-control` started from the Proxmox VE web shell stops as soon as the page is closed or changed | Tested on a PVE 9.3 node, 2026-12-20: sandbox cycle, bootstrap and `pin install` on the node, transient unit |
-| [`glow`](glow/README.md) | Markdown files are hard to read in the web shell with `cat` or `less` | Installed with `pin` on a PVE 9.3 node, 2026-12-20; rendering in the web shell working |
-| [`qga-ps`](qga-ps/README.md) | Administering a Windows guest from the node shell needs remote-management software in the guest or network paths towards it | Tested on a PVE 9.3 node with a Windows Server 2025 guest, 2026-12-20; sandbox cycle |
+| Tool | Platforms | Problem | Status |
+|---|---|---|---|
+| [`claude-remote`](claude-remote/README.md) | PVE 9, PBS 4 | `claude remote-control` started from the Proxmox VE web shell stops as soon as the page is closed or changed | Tested on a PVE 9.3 node, 2026-12-20: sandbox cycle, bootstrap and `pin install` on the node, transient unit. 0.2.0 (PBS support, dependencies): sandbox cycle only, 2026-12-23 |
+| [`glow`](glow/README.md) | PVE 9, PBS 4 | Markdown files are hard to read in the web shell with `cat` or `less` | Installed with `pin` on a PVE 9.3 node, 2026-12-20; rendering in the web shell working |
+| [`qga-ps`](qga-ps/README.md) | PVE 9 | Administering a Windows guest from the node shell needs remote-management software in the guest or network paths towards it | Tested on a PVE 9.3 node with a Windows Server 2025 guest, 2026-12-20; sandbox cycle |
 
 ## Installing on a node: `pin`
 
@@ -30,8 +31,9 @@ bash bootstrap.sh                                   # default repository, HTTPS
 bash bootstrap.sh --repo git@github.com:iride-ch-SA/pve-irpc-nodes.git   # SSH, authorised key
 ```
 
-`bootstrap.sh` checks for root and `pveversion`, installs `git` only if missing — an `apt-get update`
-that fails because of the `pve-enterprise` repository without a subscription is tolerated, and the APT
+`bootstrap.sh` checks for root and for a Proxmox host (package `pve-manager` or
+`proxmox-backup-server` installed), installs `git` only if missing — an `apt-get update` that fails
+because of the `pve-enterprise` or `pbs-enterprise` repository without a subscription is tolerated, and the APT
 configuration is left untouched —, clones the repository into `/opt/pve-irpc-nodes`, stays on the
 default branch (or checks out the latest `vX.Y.Z` tag, if any) and creates the symlink. If
 `/opt/pve-irpc-nodes` is already a clone, it does not clone again and points to `pin update`. Options:
@@ -57,14 +59,32 @@ ln -sfn /opt/pve-irpc-nodes/pin /usr/local/sbin/pin
 | `pin update [--ref <tag\|branch>]` | `git fetch --tags` and checkout of the latest tag — of the default branch if the repository has no tags — or of the given ref; stops if the clone has local changes |
 | `pin list` | available tools: name, version, description |
 | `pin status [<tool>]` | result of `check` and data recorded at installation |
-| `pin install <tool> [--dry-run] [--yes] [options]` | installation, with diff and confirmation; also the way to apply a tool update after `pin update` |
-| `pin uninstall <tool> [--dry-run] [--yes] [options]` | removal, with backup |
+| `pin install <tool> [--dry-run] [--yes] [--update-lists] [options]` | platform and dependency check, then installation, with diff and confirmation; also the way to apply a tool update after `pin update` |
+| `pin uninstall <tool> [--dry-run] [--yes] [options]` | removal, with backup; dependencies are left in place |
 | `pin version` | ref and commit of the clone |
 
 Options that `pin` does not recognise are passed to the tool script. Every action is logged to the
 journal with tag `pin`; backups go to `/var/backups/pve-irpc-nodes/<date>-<tool>/`, keeping the
 original path; installation state goes to `/var/lib/pve-irpc-nodes/installed/<tool>`. Without a
 terminal, confirmations are given with `--yes`, otherwise the operation is cancelled (code `3`).
+
+### Platforms and dependencies
+
+- **Platform.** `pin install` and `pin uninstall` refuse (code `2`) on a host whose platform is not in the
+  tool's `TOOL_PLATFORMS`. The platform is read from the installed packages: `pve-manager` (`pve`) and
+  `proxmox-backup-server` (`pbs`), with their major version. A host with both matches either.
+- **Dependencies.** Before installing, `pin` checks the tool's dependencies: Debian packages
+  (`TOOL_DEPENDS_APT`) and, if the tool provides a `deps` executable, anything else (for example Claude
+  Code). If something is missing it lists it, shows the APT simulation (`apt-get -s install
+  --no-install-recommends`; aborted if APT would remove any package) and **asks for confirmation**. If
+  the dependencies are not installed — refused, no terminal without `--yes`, or failed — **the tool is
+  not installed** (code `3` if refused, `1` on error, `2` if they cannot be installed by `pin`).
+  `--dry-run` shows the missing dependencies and the plan without installing anything.
+- APT lists are not refreshed unless `--update-lists` is given; a failing `apt-get update` (enterprise
+  repositories without a subscription) is tolerated.
+- `pin status` also lists the dependencies: an installed tool with a missing dependency is reported as
+  diverging (code `2`).
+- `pin uninstall` never removes dependencies: they may be used by other tools or by the operator.
 
 Updating a tool: `pin update`, then `pin status <tool>` (code `2` if the installed files differ from the
 new version), then `pin install <tool>`, which shows the diff before replacing.
@@ -73,15 +93,23 @@ new version), then `pin install <tool>`, which shows the diff before replacing.
 
 A tool is a sub-folder with `tool.conf` and three executables: `install`, `uninstall`, `check`.
 
-- `tool.conf`, read with `source`: `TOOL_NAME`, `TOOL_VERSION`, `TOOL_DESCRIPTION`, optional
-  `TOOL_REQUIRES_PVE` (major version, for example `9`).
-- Variables passed by `pin`: `PIN_ROOT`, `PIN_TOOL_DIR`, `PIN_DRY_RUN` and `PIN_YES` (`0`/`1`),
+- `tool.conf`, read with `source`: `TOOL_NAME`, `TOOL_VERSION`, `TOOL_DESCRIPTION`;
+  `TOOL_PLATFORMS`, a space-separated list of `<platform>[:<major>]` with platform `pve` or `pbs`
+  (for example `"pve:9 pbs:4"`; empty: any host); optional `TOOL_DEPENDS_APT`, the Debian packages the
+  tool needs. The older `TOOL_REQUIRES_PVE=<major>` is still read as `TOOL_PLATFORMS="pve:<major>"`.
+- Optional executable `deps`, for dependencies that are not Debian packages: `deps check [options]`
+  prints `ok|missing <name> <detail>` lines and returns `0` if everything is present, `1` if something
+  is missing; `deps install [options]` installs what is missing and returns `0`, `1` on error, `2` if it
+  cannot be installed by `pin`. `pin` calls `install` only after the operator's confirmation and passes
+  the same tool options as to `install`.
+- Variables passed by `pin`: `PIN_ROOT`, `PIN_TOOL_DIR`, `PIN_DRY_RUN`, `PIN_YES` and `PIN_UPDATE_LISTS` (`0`/`1`),
   `PIN_BACKUP_DIR`, `PIN_BACKUP_BASE`, `PIN_STATE_FILE`. Shared functions are in `lib/common.sh`.
 - Exit codes of `install` and `uninstall`: `0` done or nothing to do, `1` error, `2` precondition not
   met, `3` cancelled. Exit codes of `check`: `0` installed and consistent, `1` not installed, `2`
   installed but diverging, with a summary on stdout.
 - `PIN_SYSROOT` prefixes a root to system paths: it is only meant for sandbox tests, which then write
-  nothing to the journal.
+  nothing to the journal, skip the platform check and simulate dependencies (an installed package is a
+  marker file under `var/lib/pve-irpc-nodes/sandbox-packages/`, Claude Code a stub executable).
 
 ### Sandbox test
 
@@ -97,7 +125,7 @@ export PIN_SYSROOT=$(mktemp -d); mkdir -p "$PIN_SYSROOT/root"
 
 - **One tool, one sub-folder** at the root, with its own `README.md` covering purpose, requirements,
   logic, installation, tests and rollback. This file lists the tools and does not repeat their content.
-- **General only.** A tool must work on any Proxmox VE node; node- or customer-specific values are
+- **General only.** A tool must work on any host of the platforms it declares; node- or customer-specific values are
   options or configuration files on the node, never defaults in the code.
 - **English** for documentation, code comments and script output.
 - **Facts and inferences kept apart.** In the READMEs, what has been measured or tested is written as a

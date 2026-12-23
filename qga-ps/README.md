@@ -16,6 +16,7 @@ Out of scope: interactive or graphical programs (use the console), Linux guests,
 ## Requirements
 
 - Proxmox VE 9.x; `qm`, `python3`, `iconv`, `base64`, `sha256sum`, `logger` (present on every node).
+  `pin install` checks the Debian package `python3` and proposes it if missing.
 - VM option **QEMU Guest Agent** enabled and the **QEMU-GA** service running in the guest
   (virtio-win guest tools), with `guest-exec` allowed (default).
 - Windows PowerShell 5.1 (`powershell.exe`), present on every supported Windows version.

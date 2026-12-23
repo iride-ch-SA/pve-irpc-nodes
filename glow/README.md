@@ -2,7 +2,7 @@
 
 Installs [glow](https://github.com/charmbracelet/glow), a terminal Markdown renderer, from the **Debian
 repositories** already configured on the node, so that `.md` files can be read comfortably in the
-Proxmox VE web shell (xterm.js).
+web shell (xterm.js) of Proxmox VE or Proxmox Backup Server.
 
 ## Purpose and scope
 
@@ -32,7 +32,9 @@ the most readable renderer with the smallest dependency footprint among the rend
   simulates `apt-get install --no-install-recommends glow` and shows the plan; it **aborts (code 2) if
   APT would remove any package**. After confirmation it runs the installation.
   The APT lists are not refreshed unless `--update-lists` is given; a failing `apt-get update` (for
-  example `pve-enterprise` without a subscription) is tolerated.
+  example `pve-enterprise` or `pbs-enterprise` without a subscription) is tolerated.
+- Platforms: Proxmox VE 9 and Proxmox Backup Server 4 (both Debian 13). On Proxmox Backup Server the
+  package comes from the same Debian repositories (inference, probability high; not yet tested).
 - `uninstall`: simulates `apt-get purge glow`, aborts if anything else would be removed, then purges.
   User files such as `~/.config/glow` are not touched.
 - `check`: `0` if the package is installed (`ii`) and `glow` is in `PATH`, `1` if not installed, `2` for

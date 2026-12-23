@@ -33,10 +33,17 @@ explicit_repo=${repo:+1}
 : "${repo:=$PIN_DEFAULT_REPO}"
 
 [ "$(id -u)" -eq 0 ] || die 2 "root required"
-command -v pveversion >/dev/null 2>&1 || die 2 "pveversion not found: not a Proxmox VE node"
+is_proxmox() {
+    local p
+    for p in pve-manager proxmox-backup-server; do
+        dpkg-query -W -f='${db:Status-Abbrev}\n' "$p" 2>/dev/null | grep -q '^ii' && return 0
+    done
+    return 1
+}
+is_proxmox || die 2 "neither pve-manager nor proxmox-backup-server installed: not a Proxmox VE or Proxmox Backup Server host"
 
-# git: only if missing. apt-get update may fail because of the pve-enterprise repository without
-# a subscription (401) even when the Debian repositories answer: the error is tolerated, what counts
+# git: only if missing. apt-get update may fail because of the pve-enterprise or pbs-enterprise
+# repository without a subscription (401) even when the Debian repositories answer: the error is tolerated, what counts
 # is the result of apt-get install. The repository configuration is left untouched.
 if ! command -v git >/dev/null 2>&1; then
     log "git not found: installing"

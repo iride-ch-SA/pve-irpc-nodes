@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # glow/install — installs the Debian package glow, without recommended packages.
 # Called by pin: pin install glow [--dry-run] [--yes] [--update-lists]
+# --update-lists is read by pin and passed as PIN_UPDATE_LISTS=1; the option is still accepted here.
 # Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
 set -euo pipefail
 
@@ -10,7 +11,7 @@ set -euo pipefail
 # shellcheck source=glow/common.sh
 . "$PIN_TOOL_DIR/common.sh"
 
-update_lists=0
+update_lists=${PIN_UPDATE_LISTS:-0}
 while [ $# -gt 0 ]; do
     case "$1" in
         --update-lists) update_lists=1; shift ;;
@@ -29,8 +30,8 @@ if [ -n "$installed" ]; then
     exit 0
 fi
 
-# APT lists: refreshed only on request. apt-get update may fail because of the pve-enterprise
-# repository without a subscription even when the Debian repositories answer: the error is
+# APT lists: refreshed only on request. apt-get update may fail because of the pve-enterprise or
+# pbs-enterprise repository without a subscription even when the Debian repositories answer: the error is
 # tolerated, what counts is the candidate afterwards.
 if [ "$update_lists" -eq 1 ] && [ -z "$S" ]; then
     if [ "$PIN_DRY_RUN" = "1" ]; then
