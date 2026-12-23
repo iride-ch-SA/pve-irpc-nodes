@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# claude-env/check — state of the working environment.
+# Codes: 0 installed and consistent, 1 not installed, 2 installed but diverging.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=claude-env/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+diverging=0
+if [ ! -e "$CLAUDE_MD" ]; then
+    if [ -d "$WORK" ]; then echo "info     $WORK present without CLAUDE.md"; fi
+    echo "missing  $CLAUDE_MD"
+    exit 1
+fi
+lang=$(template_lang "$CLAUDE_MD")
+if [ -n "$lang" ]; then
+    echo "ok       $CLAUDE_MD (template, language $lang)"
+else
+    echo "info     $CLAUDE_MD changed locally (kept by pin)"
+fi
+for d in "$WORK" $(for s in $SUBDIRS; do echo "$WORK/$s"; done); do
+    if [ ! -d "$d" ]; then
+        echo "missing  folder $d"; diverging=1
+    elif [ "$(file_mode "$d")" != "0700" ]; then
+        echo "differs  folder $d (mode $(file_mode "$d"), expected 0700)"; diverging=1
+    else
+        echo "ok       folder $d"
+    fi
+done
+if okf_initialised; then
+    if [ -d "$WORK/OKF/.git" ]; then
+        echo "info     OKF memory initialised, local git repository present"
+    else
+        echo "info     OKF memory initialised, without git repository"
+    fi
+else
+    echo "info     OKF memory not initialised yet (first session pending)"
+fi
+for l in $LANGS; do
+    f="$WORK/INBOX/$(start_name "$l")"
+    [ ! -e "$f" ] || echo "info     first-task instructions waiting in $f"
+done
+[ "$diverging" -eq 0 ] || exit 2
+exit 0

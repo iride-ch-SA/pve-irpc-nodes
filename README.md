@@ -12,6 +12,7 @@ checked, updated and removed with the same command, `pin`, following the model o
 
 | Tool | Platforms | Problem | Status |
 |---|---|---|---|
+| [`claude-env`](claude-env/README.md) | PVE 9, PBS 4 | The Claude agent needs the same working folders, rules and first-task instructions on every host | Sandbox cycle, 2026-12-23 |
 | [`claude-remote`](claude-remote/README.md) | PVE 9, PBS 4 | `claude remote-control` started from the Proxmox VE web shell stops as soon as the page is closed or changed | Tested on a PVE 9.3 node, 2026-12-20: sandbox cycle, bootstrap and `pin install` on the node, transient unit. 0.2.0 (PBS support, dependencies): sandbox cycle only, 2026-12-23 |
 | [`glow`](glow/README.md) | PVE 9, PBS 4 | Markdown files are hard to read in the web shell with `cat` or `less` | Installed with `pin` on a PVE 9.3 node, 2026-12-20; rendering in the web shell working |
 | [`qga-ps`](qga-ps/README.md) | PVE 9 | Administering a Windows guest from the node shell needs remote-management software in the guest or network paths towards it | Tested on a PVE 9.3 node with a Windows Server 2025 guest, 2026-12-20; sandbox cycle |
@@ -77,12 +78,15 @@ terminal, confirmations are given with `--yes`, otherwise the operation is cance
 
 ### Platforms and dependencies
 
+- **Root.** `bootstrap.sh`, `pin update`, `pin install` and `pin uninstall` run only as root;
+  `pin list` and `pin status` also work for other users.
 - **Platform.** `pin install` and `pin uninstall` refuse (code `2`) on a host whose platform is not in the
   tool's `TOOL_PLATFORMS`. The platform is read from the installed packages: `pve-manager` (`pve`) and
   `proxmox-backup-server` (`pbs`), with their major version. A host with both matches either.
 - **Dependencies.** Before installing, `pin` checks the tool's dependencies: Debian packages
-  (`TOOL_DEPENDS_APT`) and, if the tool provides a `deps` executable, anything else (for example Claude
-  Code). If something is missing it lists it, shows the APT simulation (`apt-get -s install
+  (`TOOL_DEPENDS_APT`), other tools of this repository (`TOOL_DEPENDS_TOOLS`, installed through `pin`
+  together with their Debian packages) and, if the tool provides a `deps` executable, anything else
+  (for example Claude Code). If something is missing it lists it, shows the APT simulation (`apt-get -s install
   --no-install-recommends`; aborted if APT would remove any package) and **asks for confirmation**. If
   the dependencies are not installed — refused, no terminal without `--yes`, or failed — **the tool is
   not installed** (code `3` if refused, `1` on error, `2` if they cannot be installed by `pin`).
@@ -103,7 +107,9 @@ A tool is a sub-folder with `tool.conf` and three executables: `install`, `unins
 - `tool.conf`, read with `source`: `TOOL_NAME`, `TOOL_VERSION`, `TOOL_DESCRIPTION`;
   `TOOL_PLATFORMS`, a space-separated list of `<platform>[:<major>]` with platform `pve` or `pbs`
   (for example `"pve:9 pbs:4"`; empty: any host); optional `TOOL_DEPENDS_APT`, the Debian packages the
-  tool needs. The older `TOOL_REQUIRES_PVE=<major>` is still read as `TOOL_PLATFORMS="pve:<major>"`.
+  tool needs, and `TOOL_DEPENDS_TOOLS`, tools of this repository it needs (one level: their own
+  `TOOL_DEPENDS_APT` is included in the plan, and they are installed with `pin install <tool> --yes`
+  after the single confirmation). The older `TOOL_REQUIRES_PVE=<major>` is still read as `TOOL_PLATFORMS="pve:<major>"`.
 - Optional executable `deps`, for dependencies that are not Debian packages: `deps check [options]`
   prints `ok|missing <name> <detail>` lines and returns `0` if everything is present, `1` if something
   is missing; `deps install [options]` installs what is missing and returns `0`, `1` on error, `2` if it

@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# claude-env/uninstall — removes CLAUDE.md and the first-task instructions only if they are still
+# identical to the templates. Folders, OKF memory and all other material are never removed.
+# Called by pin: pin uninstall claude-env [--dry-run] [--yes]
+# Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=claude-env/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+[ $# -eq 0 ] || { err "unknown option for claude-env uninstall: $1"; exit 2; }
+require_root || exit 2
+
+remove=()
+if [ -e "$CLAUDE_MD" ]; then
+    if [ -n "$(template_lang "$CLAUDE_MD")" ]; then remove+=("$CLAUDE_MD"); else log "$CLAUDE_MD changed locally: kept"; fi
+fi
+for l in $LANGS; do
+    f="$WORK/INBOX/$(start_name "$l")"
+    [ -e "$f" ] || continue
+    if [ -n "$(start_lang "$f")" ]; then remove+=("$f"); else log "$f changed locally: kept"; fi
+done
+if [ "${#remove[@]}" -eq 0 ]; then
+    log "claude-env: nothing to remove"
+    exit 0
+fi
+printf -- '--- removing %s\n' "${remove[@]}"
+echo "--- kept: $WORK and its folders, the OKF memory and all other material"
+if [ "$PIN_DRY_RUN" = "1" ]; then
+    echo "[dry-run] no changes made"
+    exit 0
+fi
+confirm "Proceed with the removal?" || { log "removal cancelled"; exit 3; }
+for f in "${remove[@]}"; do
+    backup_file "$f"
+    rm -f "$f"
+    log "removed $f"
+done
+log "claude-env removed, backup in $PIN_BACKUP_DIR"

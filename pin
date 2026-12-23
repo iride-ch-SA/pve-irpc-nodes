@@ -62,7 +62,7 @@ tools() {
 tool_conf() {
     # shellcheck disable=SC2034 # TOOL_NAME is part of the contract, not used here
     TOOL_NAME="" TOOL_VERSION="" TOOL_DESCRIPTION="" TOOL_PLATFORMS="" TOOL_DEPENDS_APT=""
-    TOOL_REQUIRES_PVE=""
+    TOOL_DEPENDS_TOOLS="" TOOL_REQUIRES_PVE=""
     # shellcheck source=/dev/null
     . "$PIN_ROOT/$1/tool.conf"
     # Older descriptors: TOOL_REQUIRES_PVE=<major> means TOOL_PLATFORMS="pve:<major>".
@@ -71,11 +71,33 @@ tool_conf() {
     fi
 }
 
+# tool_apt_deps <tool>: Debian packages of a tool and of the tools it depends on (one level).
+tool_apt_deps() {
+    local d
+    (tool_conf "$1"; echo "$TOOL_DEPENDS_APT"
+     for d in $TOOL_DEPENDS_TOOLS; do (tool_conf "$d"; echo "$TOOL_DEPENDS_APT"); done) |
+        tr ' ' '\n' | awk 'NF && !seen[$0]++'
+}
+
+# tool_installed <tool>: 0 if the check of the tool reports it installed and consistent.
+tool_installed() {
+    tool_env "$1" "$PIN_ROOT/$1/check" >/dev/null 2>&1
+}
+
 # deps_report <tool> [tool options]: dependency lines ("ok|missing <name> <detail>") on stdout.
 # 0 if all present, 1 if something is missing, other codes if the check itself failed.
 deps_report() {
-    local t=$1 p rc=0 missing=0; shift
-    for p in $TOOL_DEPENDS_APT; do
+    local t=$1 p d rc=0 missing=0; shift
+    for d in $TOOL_DEPENDS_TOOLS; do
+        require_tool "$d"
+        if tool_installed "$d"; then
+            echo "ok       dependency $d (pve-irpc-nodes tool)"
+        else
+            echo "missing  dependency $d (pve-irpc-nodes tool, installed with pin)"
+            missing=1
+        fi
+    done
+    for p in $(tool_apt_deps "$t"); do
         if apt_installed "$p"; then
             echo "ok       dependency $p (Debian package)"
         else
@@ -97,7 +119,7 @@ deps_report() {
 # deps_ensure <tool> [tool options]: before install. Shows what is missing and the plan; with
 # confirmation installs it. 0 all present (or dry-run), 3 cancelled, 1 error, 2 not installable.
 deps_ensure() {
-    local t=$1 rc=0 apt_missing_list; shift
+    local t=$1 rc=0 apt_missing_list d tools_missing=""; shift
     echo "--- dependencies of $t"
     deps_report "$t" "$@" || rc=$?
     case $rc in
@@ -105,8 +127,11 @@ deps_ensure() {
         1) ;;
         *) err "dependency check of $t failed (code $rc)"; return 1 ;;
     esac
-    # shellcheck disable=SC2086 # list of package names
-    apt_missing_list=$(apt_missing $TOOL_DEPENDS_APT | tr '\n' ' ')
+    for d in $TOOL_DEPENDS_TOOLS; do
+        tool_installed "$d" || tools_missing="$tools_missing $d"
+    done
+    # shellcheck disable=SC2046 # list of package names
+    apt_missing_list=$(apt_missing $(tool_apt_deps "$t") | tr '\n' ' ')
     apt_missing_list=${apt_missing_list% }
     if [ -n "$apt_missing_list" ]; then
         [ "${PIN_UPDATE_LISTS:-0}" != "1" ] || apt_update_lists
@@ -128,6 +153,11 @@ deps_ensure() {
         # shellcheck disable=SC2086
         apt_install $apt_missing_list || { err "installation of $apt_missing_list failed"; return 1; }
     fi
+    # Tools: already confirmed together with the other dependencies.
+    for d in $tools_missing; do
+        log "installing the tool $d, dependency of $t"
+        PIN_YES=1 PIN_DRY_RUN=0 "$PIN_ROOT/pin" install "$d" || { err "installation of the tool $d failed"; return 1; }
+    done
     if [ -x "$PIN_ROOT/$t/deps" ]; then
         rc=0
         tool_env "$t" "$PIN_ROOT/$t/deps" install "$@" || rc=$?

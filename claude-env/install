@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# claude-env/install — creates /root/claude with OKF, INBOX, OUTBOX and ARCHIVE (mode 700), installs
+# CLAUDE.md (permanent rules) and, while the OKF memory is not initialised, the first-task
+# instructions in INBOX. Never overwrites files changed locally, never touches the OKF memory.
+# Called by pin: pin install claude-env [--dry-run] [--yes] [--lang it|en]
+# Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=claude-env/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+lang=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --lang) lang=${2:-}; shift 2 ;;
+        --lang=*) lang=${1#--lang=}; shift ;;
+        *) err "unknown option for claude-env install: $1"; exit 2 ;;
+    esac
+done
+# Without --lang: the language of the template already installed, otherwise Italian.
+[ -n "$lang" ] || lang=$(template_lang "$CLAUDE_MD")
+: "${lang:=it}"
+case " $LANGS " in *" $lang "*) ;; *) err "unsupported language: $lang (available: $LANGS)"; exit 2 ;; esac
+
+require_root || exit 2
+if [ -z "$S" ]; then
+    [ "$(id -u)" -eq 0 ] || { err "root required"; exit 2; }
+    [ -d /root ] || { err "/root missing"; exit 2; }
+fi
+
+start_dst="$WORK/INBOX/$(start_name "$lang")"
+actions=() dirs=() fixmode=() claude_action="" start_action="" start_old=""
+
+[ -d "$WORK" ] || dirs+=("$WORK")
+for d in $SUBDIRS; do
+    [ -d "$WORK/$d" ] || dirs+=("$WORK/$d")
+done
+for d in "${dirs[@]+"${dirs[@]}"}"; do actions+=("create folder $d (0700, root:root)"); done
+for d in "$WORK" $(for s in $SUBDIRS; do echo "$WORK/$s"; done); do
+    if [ -d "$d" ] && [ "$(file_mode "$d")" != "0700" ]; then
+        fixmode+=("$d")
+        actions+=("chmod 0700 $d (now $(file_mode "$d"))")
+    fi
+done
+
+current=$(template_lang "$CLAUDE_MD")
+if [ ! -e "$CLAUDE_MD" ]; then
+    claude_action=install
+    actions+=("install $CLAUDE_MD (rules, language $lang)")
+elif [ -z "$current" ]; then
+    log "$CLAUDE_MD changed locally: kept"
+elif [ "$current" != "$lang" ]; then
+    claude_action=replace
+    actions+=("replace $CLAUDE_MD (unchanged template $current -> $lang)")
+fi
+
+if okf_initialised; then
+    log "OKF memory already initialised: first-task instructions not needed"
+else
+    present=""
+    for l in $LANGS; do
+        [ ! -e "$WORK/INBOX/$(start_name "$l")" ] || present="$WORK/INBOX/$(start_name "$l")"
+    done
+    if [ "$present" = "$start_dst" ] || { [ -n "$present" ] && [ -z "$(start_lang "$present")" ]; }; then
+        log "first-task instructions already in INBOX: $present"
+    elif [ -n "$present" ]; then
+        start_action=install start_old=$present
+        actions+=("replace $present with $start_dst (unchanged template, language $lang)")
+    else
+        start_action=install
+        actions+=("install $start_dst (first task, language $lang)")
+    fi
+fi
+
+if [ "${#actions[@]}" -eq 0 ]; then
+    log "claude-env already installed as proposed: no changes"
+    exit 0
+fi
+printf -- '--- %s\n' "${actions[@]}"
+if [ "$PIN_DRY_RUN" = "1" ]; then
+    echo "[dry-run] no changes made"
+    exit 0
+fi
+confirm "Proceed with the installation?" || { log "installation cancelled"; exit 3; }
+
+for d in "${fixmode[@]+"${fixmode[@]}"}"; do
+    chmod 0700 "$d"
+    log "mode 0700 on $d"
+done
+for d in "${dirs[@]+"${dirs[@]}"}"; do
+    mkdir -p "$d"
+    chmod 0700 "$d"
+    [ -n "$S" ] || chown root:root "$d"
+    log "created $d"
+done
+case "$claude_action" in
+    install) install_file "$TEMPLATES/$lang/CLAUDE.md" "$CLAUDE_MD" 0600 ;;
+    replace) backup_file "$CLAUDE_MD"; replace_file "$CLAUDE_MD" "$TEMPLATES/$lang/CLAUDE.md" ;;
+esac
+if [ -n "$start_old" ]; then backup_file "$start_old"; rm -f "$start_old"; log "removed $start_old"; fi
+[ "$start_action" != install ] || install_file "$TEMPLATES/$lang/$(start_name "$lang")" "$start_dst" 0600
+log "claude-env installed in $WORK"
+if ! okf_initialised; then
+    for l in $LANGS; do
+        f="INBOX/$(start_name "$l")"
+        [ ! -e "$WORK/$f" ] || log "first session: start Claude Code in $WORK and tell it to read $f and carry it out"
+    done
+fi

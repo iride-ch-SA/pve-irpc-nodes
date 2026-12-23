@@ -18,6 +18,8 @@ folder (both interactive, done once by the operator), starting Remote Control at
 - Proxmox VE 9.x or Proxmox Backup Server 4.x (Debian 13), with `systemd-run`.
 - Dependencies, checked by `pin install` and installed after the operator's confirmation (if they are
   not installed, claude-remote is not installed either):
+  - the tool [`claude-env`](../claude-env/README.md), which creates the working folder `/root/claude`
+    with its rules (and needs `git`);
   - Debian packages `dtach` and `curl`. On Proxmox VE `dtach` is already a dependency of `pve-manager`;
     on Proxmox Backup Server it is usually missing (inference, probability high: it is not a dependency
     of `proxmox-backup-server`).
@@ -104,6 +106,9 @@ Facts, 2026-12-23, version 0.2.0, sandbox (`PIN_SYSROOT`) on a Proxmox VE 9.3 no
   restores it; `--claude-bin` towards a missing custom path: code 2, nothing installed;
 - `uninstall --yes`: `/root/.bashrc` restored byte for byte, dependencies left in place;
 - platform detection on the node: `pve 9`; `pbs:4` alone refused with code 2.
+
+Facts, 2026-12-23, version 0.3.0, sandbox: `claude-env` proposed as a dependency together with its
+`git` and installed through `pin` before claude-remote, with a single confirmation.
 
 Not yet tested: installation on a Proxmox Backup Server host; the real download and run of the Claude
 Code installer through `pin`; `pin uninstall` on a real host; `shellcheck -x` (not available on the
