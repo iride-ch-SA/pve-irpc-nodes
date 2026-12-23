@@ -77,6 +77,14 @@ if [ -f "$BASHRC" ] || [ "$banner" -eq 1 ]; then
     check_change "$BASHRC" "$work/bashrc"
 fi
 
+link_target=${claude_bin:-$(configured_bin)}
+link_action=""
+case "$(link_state "$link_target")" in
+    ours) ;;
+    missing) link_action=create; changes=$((changes + 1)); echo "--- symlink $LINK_DST -> $link_target (claude in the PATH)" ;;
+    foreign) warn "$LINK_DST exists and is not a link to $link_target: left alone" ;;
+esac
+
 if [ "$changes" -eq 0 ]; then
     log "claude-remote already installed as proposed: no changes"
     exit 0
@@ -101,6 +109,11 @@ if [ -f "$BASHRC" ]; then
 elif [ "$banner" -eq 1 ]; then
     install_file "$work/bashrc" "$BASHRC" 0644
 fi
+if [ "$link_action" = create ]; then
+    mkdir -p "$(dirname "$LINK_DST")"
+    ln -s "$link_target" "$LINK_DST"
+    log "symlink $LINK_DST -> $link_target"
+fi
 if [ -z "$S" ] && command -v mandb >/dev/null 2>&1; then
     mandb -q 2>/dev/null || true
 fi
@@ -108,3 +121,14 @@ if unit_active; then
     log "claude-remote is running: the running instance is not affected"
 fi
 log "claude-remote installed, backup in $PIN_BACKUP_DIR"
+if [ -z "$S" ]; then
+    state=$("$SCRIPT_DST" login-status 2>/dev/null || true)
+    case "$state" in
+        "login: not signed in"*|"login: expired"*|"login: state not readable"*)
+            echo "$state"
+            echo "Next steps, once, from the web shell or SSH:"
+            echo "  1. claude-remote login                   sign in (link + code from claude.ai)"
+            echo "  2. cd ${workdir:-/root/claude} && claude   accept the folder trust prompt, then /exit"
+            echo "  3. claude-remote start" ;;
+    esac
+fi

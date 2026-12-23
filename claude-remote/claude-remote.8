@@ -28,7 +28,8 @@ Without arguments it is the same as
 .SH COMMANDS
 .TP
 .B start
-Starts Remote Control. Refuses to start if a
+Starts Remote Control. Refuses while Claude Code is not signed in or the login
+has expired, and prints the steps: sign in, trust the working folder, start. Refuses to start if a
 .B claude remote
 (or
 .BR remote-control ,
@@ -135,6 +136,11 @@ days left at or below which the login state is critical (default 2).
 .TP
 .I /usr/local/sbin/claude-remote
 The script.
+.TP
+.I /usr/local/bin/claude
+Symlink to the Claude Code executable, so that
+.B claude
+is in the PATH of root's shells.
 .TP
 .I /run/claude-remote.sock
 dtach socket, present only while Remote Control is running.

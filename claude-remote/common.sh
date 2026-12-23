@@ -12,6 +12,10 @@ SCRIPT_DST="$S/usr/local/sbin/claude-remote"
 MAN_DST="$S/usr/local/share/man/man8/claude-remote.8"
 DEFAULTS="$S/etc/default/claude-remote"
 BASHRC="$S/root/.bashrc"
+# claude in the PATH of every shell: the native installer puts it in /root/.local/bin, which is not in
+# root's PATH on Proxmox, and does not change the PATH itself.
+LINK_DST="$S/usr/local/bin/claude"
+DEFAULT_CLAUDE_BIN=/root/.local/bin/claude
 
 BLOCK_BEGIN='^# >>> claude-remote'
 BLOCK_END='^# <<< claude-remote'
@@ -59,4 +63,20 @@ unit_active() {
 state_option() {
     [ -f "${PIN_STATE_FILE:-/nonexistent}" ] &&
         grep -q -- "^options=.*$1\( \|$\)" "$PIN_STATE_FILE"
+}
+
+# configured_bin: Claude Code path from /etc/default/claude-remote, otherwise the default.
+configured_bin() {
+    local b=$DEFAULT_CLAUDE_BIN
+    # shellcheck source=/dev/null
+    [ ! -r "$DEFAULTS" ] || b=$(CLAUDE_REMOTE_BIN=$b; . "$DEFAULTS"; echo "$CLAUDE_REMOTE_BIN")
+    echo "$b"
+}
+
+# link_state target: ours (symlink to target), missing, or foreign (anything else, left alone).
+link_state() {
+    if [ -L "$LINK_DST" ] && [ "$(readlink "$LINK_DST")" = "$1" ]; then echo ours
+    elif [ ! -e "$LINK_DST" ] && [ ! -L "$LINK_DST" ]; then echo missing
+    else echo foreign
+    fi
 }

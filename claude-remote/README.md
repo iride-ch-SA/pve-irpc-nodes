@@ -32,8 +32,10 @@ boot.
     a temporary file, logs its size and SHA-256 and runs it as root. Channel `stable` by default
     (`--claude-channel latest|stable|<version>`). With `--claude-bin` pointing elsewhere, `pin` only
     checks the path and refuses to continue if it is missing.
-- After installing Claude Code, once and interactively: sign in by running `claude` as root, and trust
-  the working folder.
+- After installing Claude Code, once and interactively, from the web shell or SSH:
+  `claude-remote login` (sign in), `cd /root/claude && claude` (accept the folder trust prompt, then
+  `/exit`), `claude-remote start`. `pin install` prints these steps when the login is missing;
+  `claude-remote start` refuses with the same steps while not signed in or expired.
 - Network access from the host to the Anthropic services (at least `api.anthropic.com`, `claude.ai`,
   `platform.claude.com`, `downloads.claude.ai`; list in the Claude Code network configuration
   documentation).
@@ -93,6 +95,7 @@ renewal, an abandoned login leaves the credentials unchanged.
 | `/usr/local/sbin/claude-remote` | 0755 | the command (`claude-remote/claude-remote`) |
 | `/usr/local/share/man/man8/claude-remote.8` | 0644 | man page |
 | `/root/.bashrc` | unchanged | block between `# >>> claude-remote` and `# <<< claude-remote <<<`, appended at the end; printed only in interactive shells. Omitted with `--no-banner` |
+| `/usr/local/bin/claude` | symlink | to the Claude Code executable (default `/root/.local/bin/claude`), so that `claude` works in root's shells: the native installer does not add `~/.local/bin` to the `PATH`. Created only if the path is free; an existing file or a link elsewhere is left alone and reported. Removed by `uninstall` only if it is still this link |
 | `/etc/default/claude-remote` | 0644 | only with `--workdir` or `--claude-bin`: `CLAUDE_REMOTE_WORKDIR`, `CLAUDE_REMOTE_BIN` (`CLAUDE_REMOTE_DETACH_KEY`, `CLAUDE_REMOTE_LOGIN_WARN_DAYS`, `CLAUDE_REMOTE_LOGIN_CRIT_DAYS` can be added by hand) |
 
 ## Installation
@@ -161,7 +164,18 @@ probability high: SIGTTIN/SIGTTOU). Fixed by giving it `/dev/null` as stdin; rep
 a test case (`ttyread`) that fails on 0.4.0 and passes on 0.4.1; with the real Claude Code under a
 terminal: `ok`, 25 days.
 
-Not yet tested: a real renewal through `claude-remote login`; installation on a Proxmox Backup Server host; the real download and run of the Claude
+Facts, 2026-12-23, version 0.5.0. Reported by the operator on a second Proxmox VE node after a fresh
+`pin install claude-remote`: `claude-remote start` failed (unit exit 1) with the banner showing
+"login: not signed in", and `claude` was not found in the shell because the installer leaves
+`~/.local/bin` out of the `PATH`. The unit itself runs Claude Code by its full path with its folder in
+`PATH`, so the `PATH` did not stop the start (fact, from the script); the missing login did
+(inference, probability high: Remote Control needs a claude.ai login). Changes: the
+`/usr/local/bin/claude` link, the refusal of `start` with the steps while not signed in, the steps at
+the end of `pin install`. Sandbox: link created, reported missing (status 2) and recreated, an
+existing file left alone with a warning, link removed by `uninstall`.
+
+Not yet tested: the refusal of `start` (not testable on the test node while its own claude-remote is
+running); a real renewal through `claude-remote login`; installation on a Proxmox Backup Server host; the real download and run of the Claude
 Code installer through `pin`; `pin uninstall` on a real host; `shellcheck -x` (not available on the
 test node).
 

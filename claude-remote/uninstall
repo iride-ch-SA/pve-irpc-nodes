@@ -21,19 +21,22 @@ if unit_active; then
 fi
 
 present=""
+link=0
+[ "$(link_state "$(configured_bin)")" != ours ] || link=1
 for f in "$SCRIPT_DST" "$MAN_DST" "$DEFAULTS"; do
     [ -e "$f" ] && present="$present $f"
 done
 block=0
 bashrc_has_block && block=1
 
-if [ -z "$present" ] && [ "$block" -eq 0 ]; then
+if [ -z "$present" ] && [ "$block" -eq 0 ] && [ "$link" -eq 0 ]; then
     log "claude-remote not installed: no changes"
     exit 0
 fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+[ "$link" -eq 0 ] || echo "--- removing symlink $LINK_DST"
 for f in $present; do echo "--- removing $f"; done
 if [ "$block" -eq 1 ]; then
     bashrc_without_block "$work/bashrc"
@@ -45,6 +48,10 @@ if [ "$PIN_DRY_RUN" = "1" ]; then
 fi
 confirm "Proceed with the removal?" || { log "removal cancelled"; exit 3; }
 
+if [ "$link" -eq 1 ]; then
+    rm -f "$LINK_DST"
+    log "removed symlink $LINK_DST"
+fi
 for f in $present; do
     backup_file "$f"
     rm -f "$f"

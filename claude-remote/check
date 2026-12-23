@@ -50,6 +50,11 @@ else
     diverging=1
 fi
 
+case "$(link_state "$(configured_bin)")" in
+    ours) echo "ok       symlink $LINK_DST -> $(configured_bin)" ;;
+    missing) echo "missing  symlink $LINK_DST -> $(configured_bin) (claude in the PATH)"; diverging=1 ;;
+    foreign) echo "info     $LINK_DST is not managed by claude-remote" ;;
+esac
 if [ -e "$DEFAULTS" ]; then
     echo "info     configuration $DEFAULTS present"
 fi

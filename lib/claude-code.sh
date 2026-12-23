@@ -38,5 +38,5 @@ claude_code_install() {
     [ "$rc" -eq 0 ] || { err "Claude Code installer ended with code $rc"; return 1; }
     claude_code_present || { err "Claude Code not found at $CLAUDE_CODE_BIN after the installer"; return 1; }
     log "Claude Code installed at $CLAUDE_CODE_BIN ($("$CLAUDE_CODE_BIN" --version 2>/dev/null || echo 'version unknown'))"
-    log "next steps, interactive and done once: sign in by running 'claude' as root, and trust the working folder"
+    log "the installer does not add $(dirname "$CLAUDE_CODE_BIN") to the PATH: until a tool links it (claude-remote: /usr/local/bin/claude), call it by its full path"
 }

@@ -35,6 +35,16 @@ start() {
     fi
     [ -x "$CLAUDE_REMOTE_BIN" ] || { echo "Claude Code not found: $CLAUDE_REMOTE_BIN (see /etc/default/claude-remote)"; return 1; }
     [ -d "$CLAUDE_REMOTE_WORKDIR" ] || { echo "Working folder not found: $CLAUDE_REMOTE_WORKDIR"; return 1; }
+    login_state
+    case "$LOGIN_TEXT" in
+        "login: not signed in"*|"login: expired"*)
+            echo "$LOGIN_TEXT"
+            echo "Remote Control needs a claude.ai login. Once, from the web shell or SSH:"
+            echo "  1. claude-remote login                 sign in (link + code from claude.ai)"
+            echo "  2. cd $CLAUDE_REMOTE_WORKDIR && claude   accept the folder trust prompt, then /exit"
+            echo "  3. claude-remote start"
+            return 1 ;;
+    esac
     systemctl reset-failed "$UNIT" 2>/dev/null || true
     rm -f "$SOCK"
     systemd-run --quiet --unit="$UNIT" --description="Claude Code Remote Control" --collect \
@@ -49,7 +59,7 @@ start() {
     else
         echo "Start failed. Claude's message does not reach the journal: run once"
         echo "'cd $CLAUDE_REMOTE_WORKDIR && $CLAUDE_REMOTE_BIN remote-control' in the foreground to read it"
-        echo "(e.g. folder not trusted, login expired)."
+        echo "(e.g. folder not trusted: answer the prompt there, then Ctrl+C and claude-remote start)."
         journalctl -u "$UNIT" -n 5 --no-pager || true
         return 1
     fi
