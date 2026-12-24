@@ -11,7 +11,8 @@ without remote-management software in the guest (WinRM, OpenSSH, RDP) and withou
 towards it. `qm guest exec` already offers the channel; `qga-ps` makes it usable for PowerShell:
 quoting, character encoding, error streams, exit code, long-running commands.
 
-Out of scope: interactive or graphical programs (use the console), Linux guests, file transfer.
+Out of scope: interactive or graphical programs (use the console), Linux guests (see
+[`qga-sh`](../qga-sh/README.md)), file transfer.
 
 ## Requirements
 
@@ -88,8 +89,10 @@ pin install qga-ps
 pin status qga-ps
 ```
 
-Installed file: `/usr/local/sbin/qga-ps`, mode 0755. No configuration, no service, nothing in the
-guest.
+Installed files: `/usr/local/sbin/qga-ps`, mode 0755, and `/usr/local/lib/pve-irpc-nodes/qga.sh`,
+mode 0644: the library shared with `qga-sh` (VM checks, start, wait, output, journal), from `lib/qga.sh`
+of this repository; installed with either command, removed with the last one. No configuration, no
+service, nothing in the guest.
 
 ## Tests
 
@@ -103,10 +106,16 @@ guest.
 - Not tested: guests with PowerShell 7 only, output close to the agent's limit, guest reboot during a
   run.
 
+Version 0.2.0, 2026-12-24: the code shared with `qga-sh` moved to `lib/qga.sh`; refusal of a VM whose
+guest agent reports an operating system other than Windows (`get-osinfo`), with a pointer to `qga-sh`.
+Tested: refusal on a Debian 13 guest; sandbox cycle with `qga-sh` (shared library kept while the
+other command is installed). **Not yet tested on a Windows guest** after the change.
+
 Version 0.1.2, 2026-12-23: output only (plan lines instead of diffs and APT output, details in the
 journal); same files and same behaviour. Sandbox: install, repeated install, uninstall.
 
 ## Rollback
 
-`pin uninstall qga-ps`, or `rm /usr/local/sbin/qga-ps`. Nothing else is changed on the node or in the
+`pin uninstall qga-ps`, or `rm /usr/local/sbin/qga-ps` (and `/usr/local/lib/pve-irpc-nodes/qga.sh` if
+`qga-sh` is not installed). Nothing else is changed on the node or in the
 guest.

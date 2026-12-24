@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# qga-sh — runs a shell script inside a Linux VM through the QEMU guest agent.
+# No network path between node and guest is used: the agent's virtio-serial channel only.
+# Usage: see qga-sh --help.
+set -euo pipefail
+
+QGA_SH_VERSION="0.1.0"
+TAG="qga-sh"
+
+usage() {
+    cat <<'USAGE'
+Usage: qga-sh [options] <vmid> -c '<shell command>'
+       qga-sh [options] <vmid> -f <script.sh>
+       qga-sh [options] <vmid> < script.sh
+       qga-sh --status <pid> <vmid>
+
+Runs a shell script inside a Linux VM through the QEMU guest agent, as root, without a network
+connection. The script (at most 1 MiB) is copied to a temporary file in the guest and run with
+standard input from /dev/null, working folder /root, HOME=/root, TERM=dumb and a standard PATH.
+
+Options:
+  -c, --command <text>   shell code to run
+  -f, --file <path>      script to run ('-' for standard input)
+  -s, --shell <path>     interpreter in the guest (default /bin/sh; e.g. /bin/bash, /usr/bin/python3)
+  -t, --timeout <s>      seconds to wait for the end (default 300, 0 = no limit); when reached
+                         the process keeps running in the guest and its pid is printed
+      --status <pid>     fetch the result of a process started earlier (once: the guest agent
+                         forgets it after reporting its end)
+  -q, --quiet            no progress messages on standard error
+  -h, --help             this help
+  -V, --version          version
+
+Streams: standard output and standard error of the script, separately (their relative order is lost).
+Exit codes: the script's; 128+N if killed by signal N; 124 still running at the timeout; 125 qga-sh
+error (usage, VM, guest agent, temporary file or interpreter in the guest).
+Every run is logged to the journal with tag qga-sh (VM, pid, size and SHA-256 of the script,
+exit code), never the script content.
+USAGE
+}
+
+QGA_LIB=${QGA_LIB:-/usr/local/lib/pve-irpc-nodes/qga.sh}   # QGA_LIB: tests from the repository only
+[ -r "$QGA_LIB" ] || { echo "qga-sh: $QGA_LIB missing: reinstall with pin install qga-sh" >&2; exit 125; }
+# shellcheck source=lib/qga.sh
+. "$QGA_LIB"
+QGA_TAG=$TAG
+die() { qga_die "$@"; }
+
+QGA_QUIET=0 timeout=300 shell=/bin/sh code="" file="" status_pid="" vmid="" have_code=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -c|--command) [ $# -ge 2 ] || die "$1 without a value"; code=$2; have_code=1; shift 2 ;;
+        -f|--file) [ $# -ge 2 ] || die "$1 without a value"; file=$2; shift 2 ;;
+        -s|--shell) [ $# -ge 2 ] || die "$1 without a value"; shell=$2; shift 2 ;;
+        -t|--timeout) [ $# -ge 2 ] || die "$1 without a value"; timeout=$2; shift 2 ;;
+        --status) [ $# -ge 2 ] || die "$1 without a value"; status_pid=$2; shift 2 ;;
+        -q|--quiet) QGA_QUIET=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        -V|--version) echo "qga-sh $QGA_SH_VERSION"; exit 0 ;;
+        -*) die "unknown option: $1 (see qga-sh --help)" ;;
+        *) [ -z "$vmid" ] || die "unexpected argument: $1"; vmid=$1; shift ;;
+    esac
+done
+
+qga_require
+[[ "$vmid" =~ ^[0-9]+$ ]] || die "VM id missing or not numeric (see qga-sh --help)"
+[[ "$timeout" =~ ^[0-9]+$ ]] || die "--timeout must be a number of seconds"
+[[ "$shell" =~ ^/[A-Za-z0-9._/+-]+$ ]] || die "--shell needs an absolute path"
+[ -z "$status_pid" ] || [[ "$status_pid" =~ ^[0-9]+$ ]] || die "--status needs a numeric pid"
+
+qga_check_vm "$vmid"
+
+if [ -n "$status_pid" ]; then
+    [ "$have_code" -eq 0 ] && [ -z "$file" ] || die "--status does not take a script"
+    qga_status "$vmid" "$status_pid"
+fi
+os=$(qga_os "$vmid")
+[ "$os" != mswindows ] || die "VM $vmid runs Windows: use qga-ps"
+
+qga_read_script "$have_code" "$code" "$file"
+
+# Wrapper run by /bin/sh in the guest: copies the script from standard input to a temporary file and
+# runs it with the interpreter ($1), so that commands in the script that read standard input get
+# /dev/null and not the rest of the script. The temporary file is deleted at the end.
+wrapper='f=$(mktemp /tmp/qga-sh.XXXXXX) || exit 125
+trap '\''rm -f "$f"'\'' EXIT
+cat > "$f" || exit 125
+[ -x "$1" ] || { echo "qga-sh: interpreter $1 not found in the guest" >&2; exit 125; }
+cd /root 2>/dev/null || cd /
+HOME=/root TERM=dumb PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "$1" "$f" < /dev/null'
+
+qga_run "$vmid" "$timeout" "$QGA_SCRIPT" /bin/sh -c "$wrapper" qga-sh "$shell"

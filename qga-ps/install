@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# qga-ps/install — installs the qga-ps command in /usr/local/sbin.
-# Called by pin: pin install qga-ps [--dry-run] [--yes]
+# qga-ps/install — installs the command (qga-ps or qga-sh: qga-sh/install is a symlink to this file)
+# in /usr/local/sbin and the shared library /usr/local/lib/pve-irpc-nodes/qga.sh.
+# Called by pin: pin install qga-ps|qga-sh [--dry-run] [--yes]
 # Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
 set -euo pipefail
 
@@ -10,22 +11,24 @@ set -euo pipefail
 # shellcheck source=qga-ps/common.sh
 . "$PIN_TOOL_DIR/common.sh"
 
-[ $# -eq 0 ] || { err "unknown option for qga-ps install: $1"; exit 2; }
+[ $# -eq 0 ] || { err "unknown option for $NAME install: $1"; exit 2; }
 require_root || exit 2
 if [ -z "$S" ]; then
     fail=0
-    for c in qm python3 iconv base64 sha256sum logger; do
+    for c in $NEEDED; do
         command -v "$c" >/dev/null 2>&1 || { err "$c missing"; fail=1; }
     done
     [ "$fail" -eq 0 ] || exit 2
 fi
 
-if plan_file "$SCRIPT_DST" "$SCRIPT_SRC" "command $(shown "$SCRIPT_DST")"; then
-    if [ "$(file_mode "$SCRIPT_DST")" = "0755" ]; then
-        echo "qga-ps $(tool_version) already installed: no changes"
-        exit 0
-    fi
-    item "mode    $(shown "$SCRIPT_DST") 0755"
+changes=0
+plan_file "$SCRIPT_DST" "$SCRIPT_SRC" "command $(shown "$SCRIPT_DST")" || changes=1
+[ ! -e "$SCRIPT_DST" ] || [ "$(file_mode "$SCRIPT_DST")" = "0755" ] ||
+    { item "mode    $(shown "$SCRIPT_DST") 0755"; changes=1; }
+plan_file "$LIB_DST" "$LIB_SRC" "library $(shown "$LIB_DST") (shared by qga-ps and qga-sh)" || changes=1
+if [ "$changes" -eq 0 ]; then
+    echo "$NAME $(tool_version) already installed: no changes"
+    exit 0
 fi
 if [ "$PIN_DRY_RUN" = "1" ]; then
     echo "[dry-run] no changes made"
@@ -33,6 +36,11 @@ if [ "$PIN_DRY_RUN" = "1" ]; then
 fi
 confirm "Proceed?" || { log "installation cancelled"; exit 3; }
 
-[ ! -e "$SCRIPT_DST" ] || backup_file "$SCRIPT_DST"
+[ ! -e "$SCRIPT_DST" ] || cmp -s "$SCRIPT_DST" "$SCRIPT_SRC" || backup_file "$SCRIPT_DST"
+[ ! -e "$LIB_DST" ] || cmp -s "$LIB_DST" "$LIB_SRC" || backup_file "$LIB_DST"
+install_file "$LIB_SRC" "$LIB_DST" 0644
 install_file "$SCRIPT_SRC" "$SCRIPT_DST" 0755
-log "qga-ps $(tool_version) installed$(backup_where)"
+if [ -e "$OTHER_DST" ] && ! grep -q 'lib/pve-irpc-nodes/qga.sh' "$OTHER_DST"; then
+    note "$OTHER_DST is an older version that does not use the shared library"
+fi
+log "$NAME $(tool_version) installed$(backup_where)"

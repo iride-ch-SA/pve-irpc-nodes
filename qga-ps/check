@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# qga-ps/check — state of the qga-ps installation.
+# qga-ps/check — state of the installation of qga-ps or qga-sh (qga-sh/check is a symlink to this file).
 # Codes: 0 installed and consistent, 1 not installed, 2 installed but diverging.
 set -euo pipefail
 
@@ -13,13 +13,19 @@ if [ ! -e "$SCRIPT_DST" ]; then
     echo "missing  script $SCRIPT_DST"
     exit 1
 fi
+rc=0
 if ! cmp -s "$SCRIPT_DST" "$SCRIPT_SRC"; then
-    echo "differs  script $SCRIPT_DST (content differs from the repository)"
-    exit 2
+    echo "differs  script $SCRIPT_DST (content differs from the repository)"; rc=2
+elif [ "$(file_mode "$SCRIPT_DST")" != "0755" ]; then
+    echo "differs  script $SCRIPT_DST (mode $(file_mode "$SCRIPT_DST"), expected 0755)"; rc=2
+else
+    echo "ok       script $SCRIPT_DST"
 fi
-if [ "$(file_mode "$SCRIPT_DST")" != "0755" ]; then
-    echo "differs  script $SCRIPT_DST (mode $(file_mode "$SCRIPT_DST"), expected 0755)"
-    exit 2
+if [ ! -e "$LIB_DST" ]; then
+    echo "missing  library $LIB_DST"; rc=2
+elif ! cmp -s "$LIB_DST" "$LIB_SRC"; then
+    echo "differs  library $LIB_DST (content differs from the repository)"; rc=2
+else
+    echo "ok       library $LIB_DST"
 fi
-echo "ok       script $SCRIPT_DST"
-exit 0
+exit "$rc"

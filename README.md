@@ -15,7 +15,8 @@ checked, updated and removed with the same command, `pin`, following the model o
 | [`claude-env`](claude-env/README.md) | PVE 9, PBS 4 | The Claude agent needs the same working folders, rules and first-task instructions on every host | Sandbox cycle, 2026-12-23 |
 | [`claude-remote`](claude-remote/README.md) | PVE 9, PBS 4 | `claude remote-control` started from the Proxmox VE web shell stops as soon as the page is closed or changed | Tested on a PVE 9.3 node, 2026-12-20: sandbox cycle, bootstrap and `pin install` on the node, transient unit. 0.2.0 (PBS support, dependencies): sandbox cycle only, 2026-12-23 |
 | [`glow`](glow/README.md) | PVE 9, PBS 4 | Markdown files are hard to read in the web shell with `cat` or `less` | Installed with `pin` on a PVE 9.3 node, 2026-12-20; rendering in the web shell working |
-| [`qga-ps`](qga-ps/README.md) | PVE 9 | Administering a Windows guest from the node shell needs remote-management software in the guest or network paths towards it | Tested on a PVE 9.3 node with a Windows Server 2025 guest, 2026-12-20; sandbox cycle |
+| [`qga-ps`](qga-ps/README.md) | PVE 9 | Administering a Windows guest from the node shell needs remote-management software in the guest or network paths towards it | Tested on a PVE 9.3 node with a Windows Server 2025 guest, 2026-12-20; sandbox cycle. 0.2.0 (shared library): not yet tested on Windows |
+| [`qga-sh`](qga-sh/README.md) | PVE 9 | The same for a Linux guest, without SSH or network paths towards it | Tested on a PVE 9.3 node with a Debian 13 guest, 2026-12-24; sandbox cycle |
 
 ## Installing on a node: `pin`
 
@@ -125,7 +126,8 @@ A tool is a sub-folder with `tool.conf` and three executables: `install`, `unins
   cannot be installed by `pin`. `pin` calls `install` only after the operator's confirmation and passes
   the same tool options as to `install`.
 - Variables passed by `pin`: `PIN_ROOT`, `PIN_TOOL_DIR`, `PIN_DRY_RUN`, `PIN_YES` and `PIN_UPDATE_LISTS` (`0`/`1`),
-  `PIN_BACKUP_DIR`, `PIN_BACKUP_BASE`, `PIN_STATE_FILE`. Shared functions are in `lib/common.sh`.
+  `PIN_BACKUP_DIR`, `PIN_BACKUP_BASE`, `PIN_STATE_FILE`. Shared functions are in `lib/common.sh`; `lib/qga.sh` is the library installed with `qga-ps` and
+  `qga-sh`. A tool may reuse the scripts of another through symlinks (`qga-sh` uses those of `qga-ps`).
 - Exit codes of `install` and `uninstall`: `0` done or nothing to do, `1` error, `2` precondition not
   met, `3` cancelled. Exit codes of `check`: `0` installed and consistent, `1` not installed, `2`
   installed but diverging, with a summary on stdout.

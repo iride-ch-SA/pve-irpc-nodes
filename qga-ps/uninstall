@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# qga-ps/uninstall — removes the qga-ps command, with backup. The guest agents are not touched.
-# Called by pin: pin uninstall qga-ps [--dry-run] [--yes]
+# qga-ps/uninstall — removes the command (qga-ps or qga-sh: qga-sh/uninstall is a symlink to this
+# file), with backup; the shared library only if the other command is not installed.
+# The guest agents are not touched.
+# Called by pin: pin uninstall qga-ps|qga-sh [--dry-run] [--yes]
 # Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
 set -euo pipefail
 
@@ -10,19 +12,28 @@ set -euo pipefail
 # shellcheck source=qga-ps/common.sh
 . "$PIN_TOOL_DIR/common.sh"
 
-[ $# -eq 0 ] || { err "unknown option for qga-ps uninstall: $1"; exit 2; }
+[ $# -eq 0 ] || { err "unknown option for $NAME uninstall: $1"; exit 2; }
 require_root || exit 2
 
-if [ ! -e "$SCRIPT_DST" ]; then
-    log "qga-ps not installed: no changes"
+remove=()
+[ ! -e "$SCRIPT_DST" ] || remove+=("$SCRIPT_DST")
+if [ -e "$LIB_DST" ]; then
+    if [ -e "$OTHER_DST" ]; then note "$LIB_DST kept: used by $OTHER"; else remove+=("$LIB_DST"); fi
+fi
+if [ "${#remove[@]}" -eq 0 ]; then
+    echo "$NAME not installed: no changes"
     exit 0
 fi
-item "remove  $(shown "$SCRIPT_DST")"
+for f in "${remove[@]}"; do item "remove  $(shown "$f")"; done
 if [ "$PIN_DRY_RUN" = "1" ]; then
     echo "[dry-run] no changes made"
     exit 0
 fi
 confirm "Proceed?" || { log "removal cancelled"; exit 3; }
-backup_file "$SCRIPT_DST"
-rm -f "$SCRIPT_DST"
-log "qga-ps removed$(backup_where)"
+for f in "${remove[@]}"; do
+    backup_file "$f"
+    rm -f "$f"
+    note "removed $f"
+done
+rmdir "$(dirname "$LIB_DST")" 2>/dev/null || true
+log "$NAME removed$(backup_where)"
