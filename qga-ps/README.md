@@ -108,8 +108,11 @@ service, nothing in the guest.
 
 Version 0.2.0, 2026-12-24: the code shared with `qga-sh` moved to `lib/qga.sh`; refusal of a VM whose
 guest agent reports an operating system other than Windows (`get-osinfo`), with a pointer to `qga-sh`.
-Tested: refusal on a Debian 13 guest; sandbox cycle with `qga-sh` (shared library kept while the
-other command is installed). **Not yet tested on a Windows guest** after the change.
+Tested, 2026-12-24, from the repository with `QGA_LIB=lib/qga.sh`, Windows Server 2025 guest: non-ASCII
+output, `Write-Host`, warning and error streams, exit codes (`exit 7`, native 5, `throw` 1, 3010 → 194),
+timeout then `--status`, `--width`, script of 200 KB from a file; `qga-sh` refused on the same VM;
+refusal of a Debian 13 guest; sandbox cycle with `qga-sh` (shared library kept while the other command
+is installed).
 
 Version 0.1.2, 2026-12-23: output only (plan lines instead of diffs and APT output, details in the
 journal); same files and same behaviour. Sandbox: install, repeated install, uninstall.
