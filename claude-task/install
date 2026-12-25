@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# claude-task/install — installs the claude-task command, its prompt and rule files, the check timer,
+# claude-task/install — installs the claude-task and claude-task-new commands, its prompt and rule files, the check timer,
 # /etc/default/claude-task (only if missing) and the folders /root/claude/TASKS (0700).
 # Called by pin: pin install claude-task [--dry-run] [--yes]
 # Dependencies (python3, claude-remote with Claude Code) are checked and installed by pin first.
@@ -26,6 +26,7 @@ fi
 
 changes=0
 plan_file "$SCRIPT_DST" "$SCRIPT_SRC" "command $(shown "$SCRIPT_DST")" || changes=1
+plan_file "$WIZARD_DST" "$WIZARD_SRC" "command $(shown "$WIZARD_DST")" || changes=1
 for f in $SHARE_FILES; do
     plan_file "$SHARE_DST/$f" "$PIN_TOOL_DIR/$f" || changes=1
 done
@@ -61,11 +62,12 @@ if [ "$PIN_DRY_RUN" = "1" ]; then
 fi
 confirm "Proceed?" || { log "installation cancelled"; exit 3; }
 
-for f in "$SCRIPT_DST" $(for f in $SHARE_FILES; do echo "$SHARE_DST/$f"; done) \
+for f in "$SCRIPT_DST" "$WIZARD_DST" $(for f in $SHARE_FILES; do echo "$SHARE_DST/$f"; done) \
          $(for f in $UNIT_FILES; do echo "$UNIT_DIR/$f"; done); do
     [ ! -e "$f" ] || backup_file "$f"
 done
 install_file "$SCRIPT_SRC" "$SCRIPT_DST" 0755
+install_file "$WIZARD_SRC" "$WIZARD_DST" 0755
 for f in $SHARE_FILES; do
     install_file "$PIN_TOOL_DIR/$f" "$SHARE_DST/$f" 0644
 done
@@ -83,6 +85,6 @@ if [ -z "$S" ]; then
     [ "$enable_timer" -eq 0 ] || systemctl enable --now --quiet claude-task-check.timer
 fi
 log "claude-task $(tool_version) installed$(backup_where)"
-[ -n "$(registered_tasks)" ] || echo "First task: write $(shown "$TASKS")/<id>.md (see the README), then claude-task add <id>"
+[ -n "$(registered_tasks)" ] || echo "First task: claude-task-new (guided), or write $(shown "$TASKS")/<id>.md and claude-task add <id>"
 grep -q '^CLAUDE_TASK_MAIL_TO=..*' "$DEFAULTS_DST" 2>/dev/null ||
     echo "Mail notifications: set CLAUDE_TASK_MAIL_TO in $(shown "$DEFAULTS_DST")"

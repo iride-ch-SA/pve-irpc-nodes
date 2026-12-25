@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# ct-wrapper — claude-task for wizard-test.py: the fake Claude Code answers with a draft, or with a
+# review when the command is assist --review.
+if [ "${1:-}" = assist ]; then
+    if [ "${2:-}" = --review ]; then export FAKE_MODE=review; else export FAKE_MODE=draft; fi
+fi
+exec "$(dirname "$0")/../claude-task" "$@"

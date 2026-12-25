@@ -56,6 +56,33 @@ SCHEMA = {
 }
 
 
+DRAFT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "description": {"type": "string"},
+        "instructions": {"type": "string"},
+        "schedule": {"type": "string"},
+        "max_duration": {"type": "string"},
+        "authorization": {"type": "string", "enum": ["read-only", "listed"]},
+        "allowed": {"type": "array", "items": {"type": "string"}},
+        "scripts": {"type": "array", "items": {"type": "object", "properties": {
+            "name": {"type": "string"}, "purpose": {"type": "string"}, "content": {"type": "string"}},
+            "required": ["name", "purpose", "content"]}},
+        "notes": {"type": "string"},
+    },
+    "required": ["description", "instructions", "schedule", "max_duration", "authorization", "allowed",
+                 "scripts", "notes"],
+}
+REVIEW_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "verdict": {"type": "string", "enum": ["ok", "improve", "unsafe"]},
+        "comments": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["verdict", "comments"],
+}
+
+
 def die(msg, code=2):
     print(f"claude-task: {msg}", file=sys.stderr)
     journal(f"ERROR: {msg}")
@@ -119,9 +146,10 @@ def task_path(tid):
     return os.path.join(TASKS, f"{tid}.md")
 
 
-def read_task(tid):
-    """Front matter (key: value, lists with '  - item') and instructions of TASKS/<id>.md."""
-    path = task_path(tid)
+def read_task(tid, path=None):
+    """Front matter (key: value, lists with '  - item') and instructions of TASKS/<id>.md (or of
+    path, for validate)."""
+    path = path or task_path(tid)
     try:
         text = open(path, encoding="utf-8").read()
     except FileNotFoundError:
@@ -670,7 +698,7 @@ def cmd_exec(a):
     with open(os.path.join(d, "prompt.md"), "w", encoding="utf-8") as f:
         f.write(prompt)
     cmd = [claude_bin(), "-p", "--output-format", "json", "--permission-mode", "dontAsk",
-           "--max-turns", str(task["max_turns"]), "--no-session-persistence",
+           "--max-turns", str(task["max_turns"]), "--no-session-persistence", "--add-dir", "/",
            "--json-schema", json.dumps(SCHEMA)]
     model = defaults()["CLAUDE_TASK_MODEL"]
     if model:
@@ -717,6 +745,89 @@ def cmd_exec(a):
     result["okf"] = okf_commit(tid, run, result["status"])
     finish(tid, d, result, policy)
     return 1 if result["status"] in ("failed", "timeout", "error") else 0
+
+
+def cmd_validate(a):
+    """Checks a task file without registering it: front matter, schedule, validity, login."""
+    path = a.target if "/" in a.target or a.target.endswith(".md") else task_path(a.target)
+    tid = os.path.basename(path)[:-3] if path.endswith(".md") else a.target
+    if not ID_RE.match(tid):
+        die("file name: <id>.md, id of lower-case letters, digits and '-', at most 40 characters")
+    task = read_task(tid, path)
+    until, occ = plan(task, a.until)
+    once = len(occurrences(task["schedule"], now(), now() + dt.timedelta(days=3650), 2)) == 1
+    print(f"valid: {'once' if once else 'recurring'}, {len(occ)} run(s) until {fmt(until)}")
+    for o in occ[:5]:
+        print(f"  {fmt(o)}")
+    if len(occ) > 5:
+        print(f"  … last {fmt(occ[-1])}")
+    end = login_end()
+    last_end = occ[-1] + dt.timedelta(seconds=task["max_duration"] + LOCK_WAIT)
+    if not end or end < last_end:
+        print(f"login ends {fmt(end)}: renewal needed at registration, or a shorter validity")
+        return 1
+    return 0
+
+
+def run_agent(prompt, schema, max_turns=30, timeout=900):
+    """Claude Code non-interactive, reading only (no edits): returns structured_output or dies."""
+    end = login_end()
+    if not end or end <= now():
+        die("login of Claude Code missing or expired: claude-remote login", 1)
+    cmd = [claude_bin(), "-p", "--output-format", "json", "--permission-mode", "dontAsk",
+           "--max-turns", str(max_turns), "--no-session-persistence", "--add-dir", "/", "--json-schema", json.dumps(schema),
+           "--disallowedTools", *denied(),
+           "--allowedTools", *[r for r in rules({"allowed": [], "scripts": []}) if not r.startswith("Edit(")]]
+    model = defaults()["CLAUDE_TASK_MODEL"]
+    if model:
+        cmd[1:1] = ["--model", model]
+    try:
+        r = subprocess.run(cmd, input=prompt.encode(), capture_output=True, cwd=WORKDIR, timeout=timeout,
+                           env={**os.environ, "HOME": "/root"})
+    except subprocess.TimeoutExpired:
+        die(f"the agent did not answer within {timeout // 60} min", 1)
+    try:
+        o = json.loads(r.stdout)
+    except ValueError:
+        die(f"unreadable answer of Claude Code: {r.stderr.decode()[:300]}", 1)
+    for d in o.get("permission_denials") or []:
+        inp = d.get("tool_input") or {}
+        print(f"denied to the agent: {d.get('tool_name', '?')} {inp.get('command') or inp.get('file_path') or ''}"[:200],
+              file=sys.stderr)
+    so = o.get("structured_output")
+    if not so:
+        die(f"no structured answer: {str(o.get('result', ''))[:300]}", 1)
+    return so
+
+
+def cmd_assist(a):
+    """Draft (--goal) or review (--review) of a task by the agent, as JSON on standard output."""
+    text = open(os.path.join(SHARE, "assist-prompt.md"), encoding="utf-8").read()
+    sections = text.split("\n## ")
+    common = sections[0]
+    part = {s.split("\n", 1)[0]: s.split("\n", 1)[1] for s in sections[1:]}
+    values = {"WORKDIR": WORKDIR, "OKF": OKF, "TASKS": TASKS, "SCRIPTS": SCRIPTS, "MAX_DAYS": str(MAX_DAYS),
+              "HOST": socket.gethostname(), "DATE": now().astimezone().strftime("%Y-%m-%d %H:%M"),
+              "READONLY": open(os.path.join(SHARE, "readonly-commands")).read(),
+              "DENIED": open(os.path.join(SHARE, "denied-commands")).read()}
+    if a.review:
+        try:
+            values["TASK"] = open(a.review, encoding="utf-8").read()
+        except FileNotFoundError:
+            die(f"file missing: {a.review}")
+        body, schema = common + part["Review"], REVIEW_SCHEMA
+    else:
+        goal = a.goal if a.goal is not None else sys.stdin.read()
+        if not goal.strip():
+            die("no goal: --goal '<what the task should do>'")
+        values["GOAL"] = goal.strip()
+        values["CONTEXT"] = a.context or "(none)"
+        body, schema = common + part["Draft"], DRAFT_SCHEMA
+    for k, v in values.items():
+        body = body.replace("{{" + k + "}}", v)
+    journal(f"assist {'review' if a.review else 'draft'}")
+    print(json.dumps(run_agent(body, schema), ensure_ascii=False, indent=1))
+    return 0
 
 
 def cmd_check(a):
@@ -781,14 +892,23 @@ def main():
     p.add_argument("--yes", "-y", action="store_true")
     p = sub.add_parser("check", help="missed runs, problems, validity and login about to end")
     p.add_argument("--notify", action="store_true", help="send them by mail (used by the check timer)")
+    p = sub.add_parser("validate", help="check a task file without registering it")
+    p.add_argument("target", help="id (TASKS/<id>.md) or path of a <id>.md file")
+    p.add_argument("--until")
+    p = sub.add_parser("assist", help="ask the agent for a draft or a review of a task (JSON output)")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--goal", help="what the task should do (default: standard input)")
+    g.add_argument("--review", metavar="FILE", help="review a task file")
+    p.add_argument("--context", help="choices already made by the operator, as text")
     p = sub.add_parser("exec", help=argparse.SUPPRESS)
     p.add_argument("id")
     a = ap.parse_args()
-    if os.geteuid() != 0 and a.cmd not in ("list", "history", "show") and not ENV("CLAUDE_TASK_TEST"):
+    if os.geteuid() != 0 and a.cmd not in ("list", "history", "show", "validate") and not ENV("CLAUDE_TASK_TEST"):
         die("root required")
     rc = {"add": cmd_add, "list": cmd_list, "history": cmd_history, "show": cmd_show, "run": cmd_run,
           "enable": lambda x: cmd_enable(x, True), "disable": lambda x: cmd_enable(x, False),
-          "remove": cmd_remove, "check": cmd_check, "exec": cmd_exec}[a.cmd](a)
+          "remove": cmd_remove, "check": cmd_check, "exec": cmd_exec, "validate": cmd_validate,
+          "assist": cmd_assist}[a.cmd](a)
     sys.exit(rc or 0)
 
 

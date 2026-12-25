@@ -53,14 +53,14 @@ task often 'schedule: "*:0/30"'
 run "more than one run an hour refused" 2 'at most about once an hour' add often --yes
 task hourly 'schedule: "hourly"'
 run "hourly accepted" 0 'registered' add hourly --yes
-task ro-allowed 'schedule: daily' 'allowed:' '  - zpool scrub internal-ssd'
+task ro-allowed 'schedule: daily' 'allowed:' '  - zpool scrub tank'
 run "allowed without authorization: listed refused" 2 'needs authorization: listed' add ro-allowed --yes
 task outside 'schedule: daily' 'scripts:' '  - ../x.sh'
 run "script outside TASKS/scripts refused" 2 'executable file under' add outside --yes
 printf '#!/bin/sh\necho report\n' > "$W/TASKS/scripts/report.sh"; chmod 755 "$W/TASKS/scripts/report.sh"
-task listed 'schedule: daily' 'authorization: listed' 'allowed:' '  - zpool scrub internal-ssd' \
+task listed 'schedule: daily' 'authorization: listed' 'allowed:' '  - zpool scrub tank' \
     'scripts:' '  - scripts/report.sh' 'notify: always'
-run "listed task with script accepted" 0 'allowed      zpool scrub internal-ssd' add listed --yes
+run "listed task with script accepted" 0 'allowed      zpool scrub tank' add listed --yes
 task once "schedule: \"$(date -d '+2 days' '+%Y-%m-%d 03:00')\""
 run "one-shot task" 0 '\(once\), 1 run' add once --yes
 printf -- '---\nschedule: daily\nfoo: 1\n---\nx\n' > "$W/TASKS/foo.md"
@@ -74,7 +74,7 @@ expect "run: structured result recorded" 0 '"status": "warning"' 0 "$(last_resul
 args=$(cat "$t/fake/args")
 expect "run: dontAsk, OKF editable, read-only and listed rules" 0 \
     "dontAsk" 0 "$args"
-for want in "Edit(/$W/OKF/**)" 'Bash(zpool status *)' 'Bash(zpool scrub internal-ssd)' \
+for want in '--add-dir' "Edit(/$W/OKF/**)" 'Bash(zpool status *)' 'Bash(zpool scrub tank)' \
     "Bash($W/TASKS/scripts/report.sh *)" 'Bash(smartctl *-t *)' '--json-schema' '--no-session-persistence'; do
     n=$(printf '%s\n' "$args" | grep -cxF -- "$want" || true)
     expect "run: argument $want" 0 '^1$' 0 "$n"
@@ -108,6 +108,27 @@ PY
 expect "validity ended: expired, timer disabled" 0 'expired' 0 "$(last_result hourly)$(tail -1 "$t/fake/systemctl")"
 expect "disable called" 0 'disable --now claude-task-hourly.timer' 0 "$(cat "$t/fake/systemctl")"
 
+# Check without registering, and help of the agent.
+run "validate: valid file" 0 'valid: recurring' validate weekly
+printf -- '---\nschedule: "*-*-* 05:00"\nbogus: 1\n---\nDo it.\n' > "$t/bad.md"
+run "validate: unknown key refused" 2 'unknown keys: bogus' validate "$t/bad.md"
+printf -- '---\nschedule: "not a time"\n---\nDo it.\n' > "$t/bad2.md"
+run "validate: bad schedule refused" 2 'schedule' validate "$t/bad2.md"
+expect "validate registers nothing" 0 '^none$' 0 "$(ls "$t/state" | grep bad || echo none)"
+out=$(FAKE_MODE=draft "$ct" assist --goal "check the disks every week" 2>&1); rc=$?
+expect "assist: draft as JSON" 0 '"schedule": "Mon' "$rc" "$out"
+expect "assist: goal in the prompt" 0 'check the disks every week' 0 "$(cat "$t/fake/stdin")"
+expect "assist: no edit rule" 0 '^none$' 0 "$(grep -c '^Edit(' "$t/fake/args" | sed 's/^0$/none/')"
+expect "assist: draft schema" 0 'instructions' 0 "$(grep -A1 -- '--json-schema' "$t/fake/args")"
+out=$(FAKE_MODE=review "$ct" assist --review "$W/TASKS/weekly.md" 2>&1); rc=$?
+expect "assist: review verdict" 0 '"verdict": "improve"' "$rc" "$out"
+expect "assist: task in the review prompt" 0 'Check the disks of this host' 0 "$(cat "$t/fake/stdin")"
+out=$(FAKE_MODE=nostruct "$ct" assist --goal x 2>&1); rc=$?
+expect "assist: no structured answer" 1 'no structured answer' "$rc" "$out"
+(unset FAKE_LOGIN_END; out=$("$ct" assist --goal x 2>&1); rc=$?
+ expect "assist: no login" 1 'claude-remote login' "$rc" "$out"; echo "$pass $fail" > "$t/sub")
+read -r pass fail < "$t/sub"
+
 # Monitoring.
 run "list" 0 'weekly .* active' list
 run "list: one-shot active" 0 'once .* active' list
@@ -137,6 +158,14 @@ run "remove" 0 'removed; task file' remove weekly --yes
 expect "units removed" 0 '^none$' 0 "$(ls "$t/units" | grep weekly || echo none)"
 run "list after removal" 0 'not registered: .*weekly' list
 run "exec of a removed task refused" 2 'not registered' exec weekly
+
+# Guided creation (claude-task-new) in a pseudo-terminal.
+out=$(python3 "$here/wizard-test.py" "$here" 2>&1); rc=$?
+expect "wizard: draft, script, review, written, registered" 0 "^end" "$rc" "end$out"
+expect "wizard: task file 0600" 0 '^600$' 0 "$(stat -c %a "$W/TASKS/disk-weekly.md" 2>&1)"
+expect "wizard: script 0700" 0 '^700$' 0 "$(stat -c %a "$W/TASKS/scripts/disks.sh" 2>&1)"
+expect "wizard: file content" 0 'scripts/disks.sh' 0 "$(cat "$W/TASKS/disk-weekly.md" 2>&1)"
+run "wizard: task registered" 0 'disk-weekly .* active' list
 
 echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]

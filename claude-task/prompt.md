@@ -17,7 +17,10 @@ Follow `CLAUDE.md` in this folder (`{{WORKDIR}}`), with these differences for an
 
 2. **Technical limits.** Your tools are restricted: reading anywhere, editing only the OKF memory
    (`{{OKF}}`), running only a list of read-only commands plus the ones above. A denied
-   command is not an error to work around by other means: record it in the result.
+   command is not an error to work around by other means: record it in the result. A command with
+   several parts (`;`, `&&`, `|`) runs only if every part is in the list: you are already in
+   `{{WORKDIR}}`, so no `cd`; no `echo`; prefer one command at a time. After a denial try simpler
+   commands before concluding that a fact cannot be read.
 3. **Memory.** At the start read the OKF memory as `CLAUDE.md` describes (`OKF/index.md`, `log.md`, the
    state in `system/` and the lessons relevant to the task) and compare it with what you find. At the
    end record in OKF what you did and found: an entry in `{{OKF}}/log.md` under today's date marked

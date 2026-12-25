@@ -21,7 +21,7 @@ if [ -n "$tasks" ]; then
 fi
 
 remove=()
-for f in "$SCRIPT_DST" $(for f in $SHARE_FILES; do echo "$SHARE_DST/$f"; done) \
+for f in "$SCRIPT_DST" "$WIZARD_DST" $(for f in $SHARE_FILES; do echo "$SHARE_DST/$f"; done) \
          $(for f in $UNIT_FILES; do echo "$UNIT_DIR/$f"; done); do
     [ ! -e "$f" ] || remove+=("$f")
 done

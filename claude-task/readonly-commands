@@ -47,6 +47,7 @@ sensors
 
 # Text
 pwd
+which *
 ls *
 cat *
 stat *

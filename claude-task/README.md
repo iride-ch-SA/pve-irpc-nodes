@@ -41,7 +41,7 @@ max_duration: 30min                # optional, 1min–6h, default 30min
 max_turns: 60                      # optional, default 60
 authorization: read-only           # read-only (default) | listed
 allowed:                           # only with authorization: listed; Claude Code Bash rules
-  - zpool scrub internal-ssd
+  - zpool scrub tank
 scripts:                           # optional, executables under TASKS/scripts
   - scripts/smart-report.sh
 notify: problems                   # optional: problems | always | never
@@ -50,6 +50,31 @@ description: weekly disk check     # optional
 Check the SSD: SMART attributes, kernel errors, ZFS. Compare with the disk anomaly in OKF and update
 it. If the reallocated sectors grow, say so in the summary.
 ```
+
+## Writing a task: `claude-task-new`
+
+A guided procedure in the terminal, one question at a time, each with a proposed value (Enter accepts
+it); Ctrl+C leaves without writing anything:
+
+1. `id`; an existing file is replaced only after confirmation, with a copy in `/root/claude/ARCHIVE`.
+2. The goal, in the operator's words. On request the agent writes a draft (`claude-task assist`,
+   1–3 minutes): it reads `CLAUDE.md`, the OKF memory and the state of the host with the read-only
+   commands, changes nothing, and proposes description, instructions, schedule, duration,
+   authorisation, commands, scripts and notes. Every field is then shown and can be changed.
+3. Instructions, in `$VISUAL`, `$EDITOR`, `nano` or `vi`.
+4. Description; schedule, checked with `systemd-analyze calendar` and its next runs shown; validity;
+   maximum duration.
+5. Authorisation: `read-only`, or `listed` with each command proposed by the agent accepted one by one,
+   plus the operator's own.
+6. Scripts proposed by the agent: shown in full; written to `TASKS/scripts` (0700) only if the operator
+   accepts them, optionally after editing. A script with the same name and a different content is
+   never overwritten. Existing scripts can be added by name.
+7. Mail (`notify`).
+8. The file is shown and checked (`claude-task validate`); on request the agent reviews it (verdict
+   `ok`, `improve` or `unsafe`, with comments); then it is written (0600) and `claude-task add`
+   shows the plan and asks for the registration.
+
+Without the agent the procedure works the same way; the file can also be written by hand.
 
 ## How it works
 
@@ -66,7 +91,7 @@ it. If the reallocated sectors grow, say so in the summary.
 
   ```sh
   claude -p --output-format json --permission-mode dontAsk --max-turns N --no-session-persistence \
-         --json-schema <result schema> --disallowedTools <denied-commands> --allowedTools <rules>
+         --add-dir / --json-schema <result schema> --disallowedTools <denied-commands> --allowedTools <rules>
   ```
 
   in `/root/claude` with `HOME=/root`, the prompt (`prompt.md`: unattended rules, authorisation, task)
@@ -75,7 +100,10 @@ it. If the reallocated sectors grow, say so in the summary.
   `/etc/claude-task/readonly-commands.local`); the task's `allowed` and `scripts`. Denied in any case:
   `denied-commands` (options that change state, such as `smartctl -t`, `journalctl --vacuum`). In
   `dontAsk` mode every other call is denied without asking (Claude Code documentation, permission
-  modes).
+  modes). `--add-dir /`: without it Claude Code denies the allowed reading commands (`ls`, `cat`) on
+  paths outside `/root/claude`, such as `/dev/disk/by-id` or `/etc/pve`, even with a matching rule;
+  with it, redirections to files and `Write` outside the `Edit` rule stay denied (tested, Claude Code
+  2.1.353).
 - **Result**: the agent ends with `status` (`ok`, `warning`, `failed`, `needs_operator`), `summary`,
   `report` and `proposals` (`--json-schema`, field `structured_output`). Without it the run is
   `failed`. Then the runner commits the OKF memory (`task:<id> <run>: <status>`) and sends the mail
@@ -102,6 +130,14 @@ Statuses: `ok`, `warning`, `failed`, `needs_operator`, `timeout`, `skipped-login
 | `claude-task disable\|enable <id>` | suspend or resume the timer (`enable` checks task, validity and login) |
 | `claude-task remove <id> [--yes]` | remove timer, service and registration; task file and runs are kept |
 | `claude-task check [--notify]` | the check described above |
+| `claude-task validate <id\|file> [--until …]` | check a task file without registering it: format, schedule, runs, login |
+| `claude-task assist --goal '…' [--context '…']` | draft of a task by the agent, as JSON (used by `claude-task-new`) |
+| `claude-task assist --review <file>` | review of a task file by the agent, as JSON |
+| `claude-task-new [<id>]` | guided writing of a task (see above) |
+
+`assist` starts Claude Code like a run (`dontAsk`, the read-only commands, the denied options) but
+without any `Edit` rule: the agent reads and answers, it writes nothing. Prompt:
+`/usr/local/share/claude-task/assist-prompt.md`; it uses the login and the limits of the subscription.
 
 ## Configuration
 
@@ -113,8 +149,8 @@ Statuses: `ok`, `warning`, `failed`, `needs_operator`, `timeout`, `skipped-login
 
 | Path | Mode |
 |---|---|
-| `/usr/local/sbin/claude-task` | 0755 |
-| `/usr/local/share/claude-task/prompt.md`, `readonly-commands`, `denied-commands` | 0644 |
+| `/usr/local/sbin/claude-task`, `/usr/local/sbin/claude-task-new` | 0755 |
+| `/usr/local/share/claude-task/prompt.md`, `assist-prompt.md`, `readonly-commands`, `denied-commands` | 0644 |
 | `/etc/systemd/system/claude-task-check.service`, `.timer` (enabled) | 0644 |
 | `/etc/default/claude-task` (only if missing) | 0644 |
 | `/root/claude/TASKS`, `TASKS/scripts`, `TASKS/runs`, `/var/lib/claude-task` | 0700 |
@@ -145,14 +181,22 @@ pin status claude-task
 
 Facts, 2026-12-25, Proxmox VE 9.3 node, Claude Code 2.1.353:
 
-- `tests/run-tests.sh` (fake Claude Code, systemctl and sendmail; nothing on the system), 50 cases
-  passed: registration (validity beyond 30 days refused, login ending earlier refused without a
+- `tests/run-tests.sh` (fake Claude Code, systemctl and sendmail; nothing on the system):
+  registration (validity beyond 30 days refused, login ending earlier refused without a
   terminal, invalid schedule, more than one run an hour, `allowed` without `listed`, script outside
   `TASKS/scripts`, unknown key), arguments passed to Claude Code, working folder, prompt, structured
   result, report with proposals, OKF commit, mail (always and on problems), run without structured
   result and with a Claude Code error, task or script changed after registration, expired login,
   validity ended (timer disabled), `list`, `history`, `show`, missed runs reported once and by mail,
-  `disable`, `remove`.
+  `disable`, `remove`; `validate` (valid file, unknown key, invalid schedule, nothing registered);
+  `assist` (draft and review as JSON, goal or task in the prompt, no `Edit` rule, answer without
+  structured result, no login); `claude-task-new` driven in a pseudo-terminal (`tests/wizard-test.py`:
+  draft, script accepted and written 0700, review, file written 0600 and registered). 68 cases passed.
+- `pin install`, `pin status` and `pin uninstall` of the tool in a sandbox (`PIN_SYSROOT`): plan,
+  files, check and removal as expected.
+- One real `assist` draft with the real OKF memory (70 s): a complete, consistent task built from the
+  memory and the state of the host, with thresholds and notes; OKF untouched. It told the agent to
+  commit the OKF memory, which the runner does: `assist-prompt.md` now states the rules of a run.
 - Two real runs of Claude Code in a temporary working folder (test `CLAUDE.md` and OKF, fake
   systemctl): options accepted, structured result returned (31 s); `uptime`, `zpool list` and
   `pwd; uptime` run; `touch /tmp/…` denied and the file not created; a write to an OKF folder other than
@@ -162,7 +206,7 @@ Facts, 2026-12-25, Proxmox VE 9.3 node, Claude Code 2.1.353:
 - Registration with the real login (ending 2027-01-17) and a default validity of 30 days: refused with
   the request to renew or shorten, as designed.
 
-Not yet tested: installation through `pin` on a node, real timers and the check timer, delivery of the
+Not yet tested: installation through `pin` on a real node, `claude-task-new` used by a person, real timers and the check timer, delivery of the
 mail outside the host, a run reaching `max_duration`, two tasks at the same time (lock),
 Proxmox Backup Server.
 

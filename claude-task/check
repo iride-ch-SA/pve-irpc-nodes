@@ -20,6 +20,7 @@ line() { # line label destination source
     else echo "ok       $1 $2"; fi
 }
 line script "$SCRIPT_DST" "$SCRIPT_SRC"
+line script "$WIZARD_DST" "$WIZARD_SRC"
 for f in $SHARE_FILES; do line file "$SHARE_DST/$f" "$PIN_TOOL_DIR/$f"; done
 for f in $UNIT_FILES; do line unit "$UNIT_DIR/$f" "$PIN_TOOL_DIR/units/$f"; done
 if [ -z "$S" ]; then

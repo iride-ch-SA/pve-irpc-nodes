@@ -1,0 +1,261 @@
+#!/usr/bin/env bash
+# claude-task-new — guided creation of a claude-task definition (/root/claude/TASKS/<id>.md), with
+# the help of the agent on request (claude-task assist). Asks one question at a time with a proposed
+# value (Enter accepts it), validates the result (claude-task validate) and offers its registration.
+# Usage: claude-task-new [<id>]      Installed by pin (pve-irpc-nodes, tool claude-task).
+set -euo pipefail
+
+CT=${CLAUDE_TASK_BIN:-claude-task}                      # tests only
+WORKDIR=${CLAUDE_TASK_WORKDIR:-/root/claude}
+TASKS="$WORKDIR/TASKS"
+SCRIPTS="$TASKS/scripts"
+ARCHIVE="$WORKDIR/ARCHIVE"
+
+die() { printf 'claude-task-new: %s\n' "$*" >&2; exit 2; }
+say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+hint() { printf '  %s\n' "$*"; }
+
+# ask var "question" [default]: one line, the default pre-filled (Enter accepts it).
+ask() {
+    local __v=$1 __q=$2 __d=${3:-} __a
+    read -r -e -p "$__q: " -i "$__d" __a || exit 3
+    printf -v "$__v" '%s' "$__a"
+}
+
+# yesno "question" [y|n]: 0 for yes.
+yesno() {
+    local a d=${2:-n}
+    read -r -p "$1 [$([ "$d" = y ] && echo Y/n || echo y/N)] " a || exit 3
+    a=${a:-$d}
+    [[ "$a" =~ ^[yYsS] ]]
+}
+
+# edit_text file: opens the editor on the file.
+edit_text() {
+    local ed=${VISUAL:-${EDITOR:-}}
+    if [ -z "$ed" ]; then
+        if command -v nano >/dev/null 2>&1; then ed=nano; else ed=vi; fi
+    fi
+    "$ed" "$1"
+}
+
+# show file: Markdown with glow if available, otherwise as text.
+show() {
+    if command -v glow >/dev/null 2>&1; then glow -w 100 "$1"; else cat "$1"; fi
+}
+
+# json_get file expr: value from the JSON of claude-task assist (python3, a dependency of claude-task).
+json_get() {
+    python3 -I -c 'import json,sys
+d = json.load(open(sys.argv[1])); v = eval(sys.argv[2], {"d": d})
+print("\n".join(v) if isinstance(v, list) else v)' "$1" "$2"
+}
+
+[ -t 0 ] && [ -t 1 ] || die "interactive: run it from a terminal"
+[ "$(id -u)" -eq 0 ] || [ -n "${CLAUDE_TASK_TEST:-}" ] || die "root required"
+[ -d "$TASKS" ] || die "$TASKS missing (pin install claude-task)"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+echo "claude-task-new — new scheduled task for the agent of this host."
+hint "Enter accepts the proposed value; Ctrl+C leaves without writing anything."
+
+# 1. Identifier.
+say "1. Identifier"
+hint "lower-case letters, digits and '-', at most 40 characters: becomes $TASKS/<id>.md"
+id=${1:-}
+while :; do
+    ask id "id" "$id"
+    [[ "$id" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || { hint "not valid"; continue; }
+    if [ -e "$TASKS/$id.md" ]; then
+        yesno "$TASKS/$id.md exists: replace it (a copy goes to ARCHIVE)?" n || continue
+    fi
+    break
+done
+
+# 2. Goal, and draft by the agent on request.
+say "2. What should the task do?"
+hint "One or two sentences in your words. The agent can turn them into a complete draft."
+ask goal "goal" ""
+[ -n "$goal" ] || die "goal needed"
+description=$goal schedule="" duration=30min authorization=read-only allowed="" notes="" use_agent=0
+: > "$work/instructions"
+if yesno "Ask the agent for a draft (it reads OKF and the state of the host, changes nothing; 1-3 min)?" y; then
+    echo "  waiting for the agent..."
+    if "$CT" assist --goal "$goal" > "$work/draft.json" 2> "$work/assist.err"; then
+        use_agent=1
+        description=$(json_get "$work/draft.json" 'd["description"]')
+        schedule=$(json_get "$work/draft.json" 'd["schedule"]')
+        duration=$(json_get "$work/draft.json" 'd["max_duration"]')
+        authorization=$(json_get "$work/draft.json" 'd["authorization"]')
+        allowed=$(json_get "$work/draft.json" 'd["allowed"]')
+        notes=$(json_get "$work/draft.json" 'd["notes"]')
+        json_get "$work/draft.json" 'd["instructions"]' > "$work/instructions"
+        [ -z "$notes" ] || { say "Notes of the agent"; printf '%s\n' "$notes" | fold -s -w 100 | sed 's/^/  /'; }
+    else
+        hint "the agent did not answer: $(tail -n 1 "$work/assist.err")"
+        hint "continuing without a draft"
+    fi
+fi
+
+# 3. Instructions.
+say "3. Instructions for the agent"
+hint "What the unattended agent must do, check, compare with OKF and record; what is a problem."
+if [ -s "$work/instructions" ]; then
+    show "$work/instructions"
+    yesno "Edit them?" n && edit_text "$work/instructions"
+else
+    printf '%s\n\n' "$goal" > "$work/instructions"
+    edit_text "$work/instructions"
+fi
+[ -n "$(tr -d '[:space:]' < "$work/instructions")" ] || die "no instructions"
+
+# 4. Description, schedule, validity, duration.
+say "4. When"
+ask description "short description" "$description"
+hint "systemd calendar: '*-*-* 06:30' daily, 'Mon *-*-* 07:15' weekly, '*-*-01 05:00' monthly,"
+hint "'2027-01-05 03:00' once; at most about one run an hour"
+while :; do
+    ask schedule "schedule" "${schedule:-Mon *-*-* 07:15}"
+    if out=$(systemd-analyze calendar --iterations=3 "$schedule" 2>&1); then
+        printf '%s\n' "$out" | grep -E 'Next elapse|Iteration' | sed 's/^ */  /'
+        yesno "Correct?" y && break
+    else
+        hint "not valid: $(printf '%s\n' "$out" | tail -n 1)"
+    fi
+done
+hint "validity: at most 30 days and not beyond the end of the login; empty = 30 days"
+until_=""
+while :; do
+    ask until_ "until (YYYY-MM-DD HH:MM)" "$until_"
+    [ -z "$until_" ] || date -d "$until_" >/dev/null 2>&1 && break
+    hint "not a date"
+done
+while :; do
+    ask duration "maximum duration (10min, 1h, at most 6h)" "$duration"
+    [[ "$duration" =~ ^[0-9]+(min|m|h|s)?$ ]] && break
+    hint "not valid"
+done
+
+# 5. Authorisation.
+say "5. What the agent may change"
+hint "read-only: it reads and reports, every change becomes a proposal (recommended)"
+hint "listed: also the commands you list here, exactly as written"
+while :; do
+    ask authorization "authorization (read-only | listed)" "$authorization"
+    case "$authorization" in read-only|listed) break ;; *) hint "read-only or listed" ;; esac
+done
+final_allowed=()
+if [ "$authorization" = listed ]; then
+    if [ -n "$allowed" ]; then
+        hint "commands proposed by the agent: keep each one?"
+        while IFS= read -r c; do
+            [ -n "$c" ] || continue
+            yesno "  allow: $c" n </dev/tty && final_allowed+=("$c")
+        done <<< "$allowed"
+    fi
+    hint "more commands, one per line (Claude Code rule: '*' matches any text); empty line to end"
+    while :; do
+        ask c "  allow" ""
+        [ -n "$c" ] || break
+        [[ "$c" == *[\(\)]* ]] && { hint "parentheses not accepted"; continue; }
+        final_allowed+=("$c")
+    done
+    [ "${#final_allowed[@]}" -gt 0 ] || { hint "no commands: authorization back to read-only"; authorization=read-only; }
+fi
+
+# 6. Scripts.
+say "6. Scripts"
+final_scripts=()
+if [ "$use_agent" -eq 1 ]; then
+    n=$(json_get "$work/draft.json" 'len(d["scripts"])')
+    for ((i = 0; i < n; i++)); do
+        name=$(json_get "$work/draft.json" "d['scripts'][$i]['name']")
+        purpose=$(json_get "$work/draft.json" "d['scripts'][$i]['purpose']")
+        json_get "$work/draft.json" "d['scripts'][$i]['content']" > "$work/script"
+        [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { hint "script name not valid, skipped: $name"; continue; }
+        echo "  proposed script $name: $purpose"
+        echo "  ----------------------------------------------------------------"
+        sed 's/^/  | /' "$work/script"
+        echo "  ----------------------------------------------------------------"
+        hint "a script runs as root with whatever it contains: read it all"
+        if [ -e "$SCRIPTS/$name" ] && ! cmp -s "$SCRIPTS/$name" "$work/script"; then
+            hint "$SCRIPTS/$name exists with a different content: kept, the proposal is skipped"
+            yesno "  use the existing $name?" n && final_scripts+=("scripts/$name")
+            continue
+        fi
+        yesno "  save it as $SCRIPTS/$name and use it?" n || continue
+        yesno "  edit it first?" n && edit_text "$work/script"
+        install -m 0700 "$work/script" "$SCRIPTS/$name"
+        final_scripts+=("scripts/$name")
+    done
+fi
+existing=$(cd "$SCRIPTS" && find . -maxdepth 1 -type f -perm -u+x -printf '%f\n' 2>/dev/null | sort |
+    grep -vxF -f <(printf '%s\n' "${final_scripts[@]#scripts/}" "") || true)
+if [ -n "$existing" ]; then
+    hint "existing scripts: $(echo "$existing" | tr '\n' ' ')"
+    while :; do
+        ask c "  use script (name, empty to end)" ""
+        [ -n "$c" ] || break
+        [ -x "$SCRIPTS/$c" ] && final_scripts+=("scripts/$c") || hint "not found or not executable"
+    done
+fi
+
+# 7. Notifications.
+say "7. Mail"
+hint "problems: failures, proposals waiting, missed runs (default of /etc/default/claude-task)"
+while :; do
+    ask notify "notify (problems | always | never)" "problems"
+    case "$notify" in problems|always|never) break ;; *) hint "problems, always or never" ;; esac
+done
+
+# 8. The file.
+{
+    echo "---"
+    printf 'description: "%s"\n' "${description//\"/\'}"
+    printf 'schedule: "%s"\n' "$schedule"
+    [ -z "$until_" ] || printf 'until: "%s"\n' "$until_"
+    printf 'max_duration: %s\n' "$duration"
+    printf 'authorization: %s\n' "$authorization"
+    if [ "${#final_allowed[@]}" -gt 0 ]; then
+        echo "allowed:"
+        printf '  - %s\n' "${final_allowed[@]}"
+    fi
+    if [ "${#final_scripts[@]}" -gt 0 ]; then
+        echo "scripts:"
+        printf '  - %s\n' "${final_scripts[@]}"
+    fi
+    printf 'notify: %s\n' "$notify"
+    echo "---"
+    cat "$work/instructions"
+} > "$work/$id.md"
+
+say "8. Check"
+show "$work/$id.md"
+echo
+if ! "$CT" validate "$work/$id.md" ${until_:+--until "$until_"}; then
+    yesno "The check reported a problem. Write the file anyway?" n || { hint "nothing written"; exit 3; }
+fi
+if yesno "Ask the agent to review the task (reads only; 1-2 min)?" n; then
+    echo "  waiting for the agent..."
+    if "$CT" assist --review "$work/$id.md" > "$work/review.json" 2> "$work/assist.err"; then
+        echo "  verdict: $(json_get "$work/review.json" 'd["verdict"]')"
+        json_get "$work/review.json" 'd["comments"]' | fold -s -w 100 | sed 's/^/  - /'
+        if yesno "Edit the file before writing it?" n; then
+            edit_text "$work/$id.md"
+            "$CT" validate "$work/$id.md" || yesno "Write it anyway?" n || { hint "nothing written"; exit 3; }
+        fi
+    else
+        hint "the agent did not answer: $(tail -n 1 "$work/assist.err")"
+    fi
+fi
+
+yesno "Write $TASKS/$id.md?" y || { hint "nothing written"; exit 3; }
+if [ -e "$TASKS/$id.md" ]; then
+    mkdir -p "$ARCHIVE"
+    cp -a "$TASKS/$id.md" "$ARCHIVE/$(date +%Y%m%d-%H%M%S)_TASKS_$id.md"
+fi
+install -m 0600 "$work/$id.md" "$TASKS/$id.md"
+echo "written: $TASKS/$id.md"
+say "Registration (claude-task add $id)"
+"$CT" add "$id" ${until_:+--until "$until_"} || hint "not registered; to register it later: claude-task add $id"

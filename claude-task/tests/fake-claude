@@ -2,7 +2,7 @@
 # fake-claude — stands in for Claude Code in the claude-task tests.
 # auth status --json: login ending at $FAKE_LOGIN_END (empty: not signed in).
 # -p: records its arguments and standard input in $FAKE_DIR, writes to the OKF memory and prints a
-# result according to $FAKE_MODE (ok, nostruct, error, sleep).
+# result according to $FAKE_MODE (ok, nostruct, error, sleep, draft, review).
 if [ "${1:-}" = auth ]; then
     if [ -n "${FAKE_LOGIN_END:-}" ]; then
         printf '{\n  "loggedIn": true,\n  "authMethod": "claude.ai",\n  "email": "x@example.invalid",\n  "loginExpiresAt": "%s"\n}\n' "$FAKE_LOGIN_END"
@@ -24,4 +24,8 @@ case "${FAKE_MODE:-ok}" in
         printf '{"type":"result","subtype":"success","is_error":true,"result":"Not logged in"}\n'; exit 1 ;;
     sleep)
         sleep 300 ;;
+    draft)
+        printf '{"type":"result","is_error":false,"result":"","structured_output":{"description":"weekly disk check","instructions":"Read SMART of every disk.\\nCompare with OKF.","schedule":"Mon *-*-* 07:15","max_duration":"20min","authorization":"read-only","allowed":[],"scripts":[{"name":"disks.sh","purpose":"list disks","content":"#!/bin/sh\\nlsblk\\n"}],"notes":"none"}}\n' ;;
+    review)
+        printf '{"type":"result","is_error":false,"result":"","structured_output":{"verdict":"improve","comments":["state the threshold"]}}\n' ;;
 esac
