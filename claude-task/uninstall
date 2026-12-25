@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# claude-task/uninstall — removes the command, its files and the check timer, with backup. Refuses
+# while tasks are registered (claude-task remove <id> first). Kept: /root/claude/TASKS (task files and
+# run history) and /etc/default/claude-task.
+# Called by pin: pin uninstall claude-task [--dry-run] [--yes]
+# Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=claude-task/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+[ $# -eq 0 ] || { err "unknown option for claude-task uninstall: $1"; exit 2; }
+require_root || exit 2
+tasks=$(registered_tasks | tr '\n' ' ')
+if [ -n "$tasks" ]; then
+    err "tasks still registered: ${tasks% } — remove them first with claude-task remove <id>"
+    exit 2
+fi
+
+remove=()
+for f in "$SCRIPT_DST" $(for f in $SHARE_FILES; do echo "$SHARE_DST/$f"; done) \
+         $(for f in $UNIT_FILES; do echo "$UNIT_DIR/$f"; done); do
+    [ ! -e "$f" ] || remove+=("$f")
+done
+if [ "${#remove[@]}" -eq 0 ]; then
+    echo "claude-task not installed: no changes"
+    exit 0
+fi
+for f in "${remove[@]}"; do item "remove  $(shown "$f")"; done
+item "kept    $(shown "$TASKS") (tasks and run history), $(shown "$DEFAULTS_DST")"
+if [ "$PIN_DRY_RUN" = "1" ]; then
+    echo "[dry-run] no changes made"
+    exit 0
+fi
+confirm "Proceed?" || { log "removal cancelled"; exit 3; }
+[ -n "$S" ] || systemctl disable --now --quiet claude-task-check.timer 2>/dev/null || true
+for f in "${remove[@]}"; do
+    backup_file "$f"
+    rm -f "$f"
+    note "removed $f"
+done
+rmdir "$SHARE_DST" "$STATE" 2>/dev/null || true
+[ -n "$S" ] || systemctl daemon-reload
+log "claude-task removed$(backup_where)"

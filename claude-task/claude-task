@@ -1,0 +1,796 @@
+#!/usr/bin/env python3
+# claude-task — scheduled tasks carried out by the Claude agent of this host, unattended.
+# Each task is a file /root/claude/TASKS/<id>.md (schedule, limits, authorisation, instructions); once
+# registered with "claude-task add" it gets a systemd timer that runs "claude-task exec <id>", which
+# starts Claude Code non-interactively in /root/claude (CLAUDE.md and the OKF memory) with the task.
+# Usage: claude-task --help. Installed by pin (pve-irpc-nodes, tool claude-task).
+import argparse
+import datetime as dt
+import fcntl
+import hashlib
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+VERSION = "0.1.0"
+ENV = os.environ.get
+# Paths; the environment overrides are for tests only.
+WORKDIR = ENV("CLAUDE_TASK_WORKDIR", "/root/claude")
+TASKS = os.path.join(WORKDIR, "TASKS")
+SCRIPTS = os.path.join(TASKS, "scripts")
+RUNS = os.path.join(TASKS, "runs")
+OKF = os.path.join(WORKDIR, "OKF")
+STATE = ENV("CLAUDE_TASK_STATE", "/var/lib/claude-task")
+UNITS = ENV("CLAUDE_TASK_UNITS", "/etc/systemd/system")
+SHARE = ENV("CLAUDE_TASK_SHARE", "/usr/local/share/claude-task")
+DEFAULTS = ENV("CLAUDE_TASK_DEFAULTS", "/etc/default/claude-task")
+LOCAL_RULES = ENV("CLAUDE_TASK_LOCAL_RULES", "/etc/claude-task/readonly-commands.local")
+RUNDIR = ENV("CLAUDE_TASK_RUNDIR", "/run/claude-task")
+SYSTEMCTL = ENV("CLAUDE_TASK_SYSTEMCTL", "systemctl")
+SELF = ENV("CLAUDE_TASK_SELF", "/usr/local/sbin/claude-task")
+SENDMAIL = ENV("CLAUDE_TASK_SENDMAIL", "/usr/sbin/sendmail")
+
+MAX_DAYS = 30                 # longest validity of a task: limited autonomy without supervision
+MAX_OCCURRENCES = 31 * 24     # at most about one run per hour
+MAX_DURATION = 6 * 3600
+LOCK_WAIT = 30 * 60           # wait for another task to end, then skip
+MATCH_WINDOW = LOCK_WAIT + 300
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+OUTCOMES = ("ok", "warning", "failed", "needs_operator")
+PROBLEMS = ("failed", "needs_operator", "missed", "skipped-login", "skipped-busy", "refused-changed",
+            "timeout", "error")
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "status": {"type": "string", "enum": list(OUTCOMES)},
+        "summary": {"type": "string"},
+        "report": {"type": "string"},
+        "proposals": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["status", "summary", "report"],
+}
+
+
+def die(msg, code=2):
+    print(f"claude-task: {msg}", file=sys.stderr)
+    journal(f"ERROR: {msg}")
+    sys.exit(code)
+
+
+def journal(msg):
+    if ENV("CLAUDE_TASK_TEST"):
+        return
+    subprocess.run(["logger", "-t", "claude-task", "--", msg], stderr=subprocess.DEVNULL, check=False)
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+
+
+def fmt(t):
+    return t.astimezone().strftime("%Y-%m-%d %H:%M") if t else "-"
+
+
+def parse_time(text):
+    """'YYYY-MM-DD HH:MM' (local time) or ISO 8601 -> aware datetime."""
+    text = text.strip()
+    for f in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+        try:
+            return dt.datetime.strptime(text, f).astimezone().astimezone(dt.timezone.utc)
+        except ValueError:
+            pass
+    try:
+        t = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return (t if t.tzinfo else t.astimezone()).astimezone(dt.timezone.utc)
+    except ValueError:
+        die(f"unreadable time: {text} (use 'YYYY-MM-DD HH:MM')")
+
+
+def parse_duration(text):
+    m = re.fullmatch(r"\s*(\d+)\s*(s|sec|min|m|h)?\s*", str(text))
+    if not m:
+        die(f"unreadable duration: {text} (e.g. 30min, 2h)")
+    n, unit = int(m.group(1)), m.group(2) or "s"
+    return n * {"s": 1, "sec": 1, "min": 60, "m": 60, "h": 3600}[unit]
+
+
+def defaults():
+    """Settings from /etc/default/claude-task (KEY=value lines)."""
+    d = {"CLAUDE_TASK_MAIL_TO": "", "CLAUDE_TASK_MAIL_ON": "problems", "CLAUDE_TASK_MODEL": ""}
+    try:
+        with open(DEFAULTS) as f:
+            for line in f:
+                m = re.match(r"\s*([A-Z_]+)=(.*)$", line)
+                if m and m.group(1) in d:
+                    d[m.group(1)] = m.group(2).strip().strip("'\"")
+    except FileNotFoundError:
+        pass
+    return d
+
+
+# --- Task files -------------------------------------------------------------------------------------
+
+def task_path(tid):
+    return os.path.join(TASKS, f"{tid}.md")
+
+
+def read_task(tid):
+    """Front matter (key: value, lists with '  - item') and instructions of TASKS/<id>.md."""
+    path = task_path(tid)
+    try:
+        text = open(path, encoding="utf-8").read()
+    except FileNotFoundError:
+        die(f"task file missing: {path}")
+    m = re.match(r"---\n(.*?)\n---\n(.*)$", text, re.S)
+    if not m:
+        die(f"{path}: front matter between '---' lines missing")
+    meta, key = {}, None
+    for line in m.group(1).splitlines():
+        line = re.sub(r"\s+#.*$", "", line) if not line.lstrip().startswith("- ") else line
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        item = re.match(r"\s+-\s+(.*)$", line)
+        if item and key:
+            meta.setdefault(key, []).append(item.group(1).strip().strip("'\""))
+            continue
+        kv = re.match(r"([a-z_]+):\s*(.*)$", line)
+        if not kv:
+            die(f"{path}: unreadable line: {line}")
+        key, value = kv.group(1), kv.group(2).strip().strip("'\"")
+        meta[key] = value if value else []
+    known = {"schedule", "until", "max_duration", "max_turns", "authorization", "allowed", "scripts",
+             "notify", "description"}
+    unknown = set(meta) - known
+    if unknown:
+        die(f"{path}: unknown keys: {', '.join(sorted(unknown))}")
+    task = {
+        "id": tid,
+        "schedule": meta.get("schedule") or die(f"{path}: schedule missing"),
+        "until": meta.get("until") or None,
+        "max_duration": parse_duration(meta.get("max_duration") or "30min"),
+        "max_turns": int(meta.get("max_turns") or 60),
+        "authorization": meta.get("authorization") or "read-only",
+        "allowed": meta.get("allowed") or [],
+        "scripts": meta.get("scripts") or [],
+        "notify": meta.get("notify") or "",
+        "description": meta.get("description") or "",
+        "instructions": m.group(2).strip(),
+    }
+    if isinstance(task["allowed"], str) or isinstance(task["scripts"], str):
+        die(f"{path}: allowed and scripts are lists ('  - item' lines)")
+    if task["authorization"] not in ("read-only", "listed"):
+        die(f"{path}: authorization must be read-only or listed")
+    if task["authorization"] == "read-only" and task["allowed"]:
+        die(f"{path}: allowed needs authorization: listed")
+    if task["notify"] not in ("", "problems", "always", "never"):
+        die(f"{path}: notify must be problems, always or never")
+    if not 60 <= task["max_duration"] <= MAX_DURATION:
+        die(f"{path}: max_duration between 1min and {MAX_DURATION // 3600}h")
+    if not task["instructions"]:
+        die(f"{path}: no instructions after the front matter")
+    if re.search(r"[%\n]", task["schedule"]):
+        die(f"{path}: schedule must not contain % or line breaks")
+    for a in task["allowed"]:
+        if re.search(r"[()\n]", a) or not a.strip():
+            die(f"{path}: allowed entry not accepted: {a!r}")
+    for s in task["scripts"]:
+        p = os.path.normpath(os.path.join(TASKS, s))
+        if not p.startswith(SCRIPTS + os.sep) or not os.access(p, os.X_OK):
+            die(f"{path}: script {s} must be an executable file under {SCRIPTS}")
+    return task
+
+
+def fingerprint(task):
+    """SHA-256 of the task file and of its scripts: what the operator reviewed at registration."""
+    h = hashlib.sha256(open(task_path(task["id"]), "rb").read())
+    for s in sorted(task["scripts"]):
+        h.update(open(os.path.join(TASKS, s), "rb").read())
+    return h.hexdigest()
+
+
+# --- Calendar ---------------------------------------------------------------------------------------
+
+def occurrences(schedule, start, end, limit=MAX_OCCURRENCES + 1):
+    """Elapse times of an OnCalendar expression after start, up to end (systemd-analyze calendar)."""
+    base = start.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    r = subprocess.run(["systemd-analyze", "calendar", f"--iterations={limit}", f"--base-time={base}",
+                        schedule], capture_output=True, text=True)
+    if r.returncode != 0:
+        die(f"schedule not valid for systemd: {schedule}: {r.stderr.strip()}")
+    out = []
+    for m in re.finditer(r"\(in UTC\): \w+ (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC", r.stdout):
+        t = dt.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc)
+        if t > end:
+            break
+        out.append(t)
+    return out
+
+
+# --- Login of Claude Code ---------------------------------------------------------------------------
+
+def claude_bin():
+    for p in (ENV("CLAUDE_TASK_CLAUDE", ""), "/usr/local/bin/claude", "/root/.local/bin/claude"):
+        if p and os.access(p, os.X_OK):
+            return p
+    die("Claude Code not found (pin install claude-remote installs it)", 1)
+
+
+def login_end():
+    """End of the claude.ai login (field loginExpiresAt, not documented), None if not signed in or
+    not readable. Never prints the e-mail address."""
+    try:
+        r = subprocess.run([claude_bin(), "auth", "status", "--json"], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, timeout=10, env={**os.environ, "HOME": "/root"})
+        d = json.loads(r.stdout)
+    except (subprocess.TimeoutExpired, ValueError):
+        return None
+    if d.get("loggedIn") is not True or not d.get("loginExpiresAt"):
+        return None
+    return parse_time(d["loginExpiresAt"])
+
+
+# --- Registry and runs ------------------------------------------------------------------------------
+
+def reg_path(tid):
+    return os.path.join(STATE, f"{tid}.json")
+
+
+def registry(tid=None):
+    if tid:
+        try:
+            return json.load(open(reg_path(tid)))
+        except FileNotFoundError:
+            die(f"task {tid} not registered (claude-task add {tid})")
+    regs = []
+    if os.path.isdir(STATE):
+        for f in sorted(os.listdir(STATE)):
+            if f.endswith(".json"):
+                regs.append(json.load(open(os.path.join(STATE, f))))
+    return regs
+
+
+def save_registry(reg):
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    tmp = reg_path(reg["id"]) + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(reg, f, indent=1)
+    os.replace(tmp, reg_path(reg["id"]))
+
+
+def runs(tid):
+    d = os.path.join(RUNS, tid)
+    out = []
+    if os.path.isdir(d):
+        for name in sorted(os.listdir(d)):
+            try:
+                r = json.load(open(os.path.join(d, name, "result.json")))
+                r["run"] = name
+                out.append(r)
+            except (FileNotFoundError, ValueError):
+                pass
+    return out
+
+
+def new_run(tid):
+    base = now().astimezone().strftime("%Y%m%d-%H%M%S")
+    os.makedirs(os.path.join(RUNS, tid), mode=0o700, exist_ok=True)
+    for n in range(1, 100):
+        name = base if n == 1 else f"{base}-{n}"
+        d = os.path.join(RUNS, tid, name)
+        try:
+            os.mkdir(d, 0o700)
+            return name, d
+        except FileExistsError:
+            pass
+    die("too many runs in the same second", 1)
+
+
+def write_result(d, result):
+    with open(os.path.join(d, "result.json"), "w") as f:
+        json.dump(result, f, indent=1)
+
+
+# --- systemd units ----------------------------------------------------------------------------------
+
+def unit(tid, kind):
+    return os.path.join(UNITS, f"claude-task-{tid}.{kind}")
+
+
+def systemctl(*args, check=True):
+    r = subprocess.run([SYSTEMCTL, *args], capture_output=True, text=True)
+    if check and r.returncode != 0:
+        die(f"systemctl {' '.join(args)}: {r.stderr.strip()}", 1)
+    return r
+
+
+def write_units(task):
+    service = f"""# Written by claude-task add {task['id']}. Do not edit: claude-task add rewrites it.
+[Unit]
+Description=claude-task {task['id']}
+
+[Service]
+Type=oneshot
+ExecStart={SELF} exec {task['id']}
+Environment=HOME=/root
+WorkingDirectory={WORKDIR}
+Nice=10
+TimeoutStartSec={task['max_duration'] + LOCK_WAIT + 300}
+"""
+    timer = f"""# Written by claude-task add {task['id']}. Do not edit: claude-task add rewrites it.
+[Unit]
+Description=claude-task {task['id']} schedule
+
+[Timer]
+OnCalendar={task['schedule']}
+Persistent=false
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
+"""
+    for kind, text in (("service", service), ("timer", timer)):
+        with open(unit(task["id"], kind), "w") as f:
+            f.write(text)
+    systemctl("daemon-reload")
+
+
+# --- Validity window --------------------------------------------------------------------------------
+
+def plan(task, until_arg=None):
+    """Checks schedule and validity; returns (until, occurrences, login end)."""
+    t0 = now()
+    limit = t0 + dt.timedelta(days=MAX_DAYS)
+    until = parse_time(until_arg) if until_arg else (parse_time(task["until"]) if task["until"] else limit)
+    if until > limit:
+        die(f"until {fmt(until)} is beyond {MAX_DAYS} days ({fmt(limit)})")
+    if until <= t0:
+        die(f"until {fmt(until)} is in the past")
+    occ = occurrences(task["schedule"], t0, until)
+    if not occ:
+        die(f"no run of '{task['schedule']}' between now and {fmt(until)}")
+    if len(occ) > MAX_OCCURRENCES:
+        die(f"'{task['schedule']}' runs more than {MAX_OCCURRENCES} times in the period: at most about once an hour")
+    return until, occ
+
+
+def login_covers(last_run_end):
+    """Checks the login against the end of the last run; offers a renewal from a terminal."""
+    end = login_end()
+    if end and end >= last_run_end:
+        return end
+    what = f"ends {fmt(end)}" if end else "missing or not readable"
+    print(f"Login of Claude Code {what}; the last run of this task may end at {fmt(last_run_end)}.")
+    if not sys.stdin.isatty():
+        die("renew the login (claude-remote login) or shorten the task with --until")
+    if input("Renew the login now? [y/N] ").strip().lower() not in ("y", "yes"):
+        die("not registered: renew the login or shorten the task with --until", 3)
+    renew = ["claude-remote", "login"] if subprocess.run(["sh", "-c", "command -v claude-remote"],
+                                                         capture_output=True).returncode == 0 \
+        else [claude_bin(), "auth", "login", "--claudeai"]
+    subprocess.run(renew, env={**os.environ, "HOME": "/root"})
+    end = login_end()
+    if not end or end < last_run_end:
+        die(f"login still ends {fmt(end)}: not registered", 1)
+    return end
+
+
+def confirm(question, yes):
+    if yes:
+        return True
+    if not sys.stdin.isatty():
+        die("no terminal to confirm: use --yes", 3)
+    return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+
+
+# --- Commands ---------------------------------------------------------------------------------------
+
+def cmd_add(a):
+    tid = a.id
+    if not ID_RE.match(tid):
+        die("id: lower-case letters, digits and '-', at most 40 characters")
+    task = read_task(tid)
+    until, occ = plan(task, a.until)
+    last_end = occ[-1] + dt.timedelta(seconds=task["max_duration"] + LOCK_WAIT)
+    end = login_covers(last_end)
+    once = len(occurrences(task["schedule"], now(), now() + dt.timedelta(days=3650), 2)) == 1
+    print(f"Task {tid}: {task['description'] or task['instructions'].splitlines()[0][:70]}")
+    print(f"  schedule       {task['schedule']} ({'once' if once else 'recurring'}), {len(occ)} run(s): "
+          f"first {fmt(occ[0])}, last {fmt(occ[-1])}")
+    print(f"  valid until    {fmt(until)} (login until {fmt(end)})")
+    print(f"  limits         {task['max_duration'] // 60} min, {task['max_turns']} turns")
+    print(f"  authorization  {task['authorization']}")
+    for x in task["allowed"]:
+        print(f"    allowed      {x}")
+    for x in task["scripts"]:
+        print(f"    script       {x}")
+    print(f"  notify         {task['notify'] or defaults()['CLAUDE_TASK_MAIL_ON']}")
+    if not confirm("Register?", a.yes):
+        print("not registered")
+        sys.exit(3)
+    os.makedirs(UNITS, exist_ok=True)
+    write_units(task)
+    old = None
+    if os.path.exists(reg_path(tid)):
+        old = registry(tid)
+    save_registry({
+        "id": tid, "schedule": task["schedule"], "until": until.isoformat(), "once": once,
+        "fingerprint": fingerprint(task), "registered": now().isoformat(),
+        "checked": (old or {}).get("checked") or now().isoformat(), "enabled": True,
+    })
+    systemctl("enable", "--now", f"claude-task-{tid}.timer")
+    journal(f"add {tid}: schedule '{task['schedule']}', until {until.isoformat()}, {task['authorization']}")
+    print(f"registered: next run {fmt(occ[0])}")
+
+
+def state_of(reg):
+    t = now()
+    until = parse_time(reg["until"])
+    occ = occurrences(reg["schedule"], t, until, 2) if t < until else []
+    if t >= until or (reg.get("once") and not occ):
+        return ("expired" if not reg.get("once") else "done"), None
+    if not reg.get("enabled", True):
+        return "disabled", occ[0] if occ else None
+    return "active", occ[0] if occ else None
+
+
+def cmd_list(a):
+    regs = registry()
+    if not regs:
+        print("no tasks registered")
+        return
+    print(f"{'TASK':<22} {'STATE':<9} {'NEXT':<17} {'UNTIL':<17} LAST")
+    for reg in regs:
+        state, nxt = state_of(reg)
+        rr = runs(reg["id"])
+        last = f"{rr[-1]['status']} {fmt(parse_time(rr[-1]['start']))}" if rr else "-"
+        print(f"{reg['id']:<22} {state:<9} {fmt(nxt) if state == 'active' else '-':<17} "
+              f"{fmt(parse_time(reg['until'])):<17} {last}")
+    unknown = [f[:-3] for f in sorted(os.listdir(TASKS)) if f.endswith(".md")
+               and not os.path.exists(reg_path(f[:-3]))] if os.path.isdir(TASKS) else []
+    if unknown:
+        print(f"not registered: {', '.join(unknown)} (claude-task add <id>)")
+
+
+def cmd_history(a):
+    ids = [a.id] if a.id else [r["id"] for r in registry()]
+    rows = []
+    for tid in ids:
+        for r in runs(tid):
+            rows.append((r["start"], tid, r))
+    if not rows:
+        print("no runs")
+        return
+    print(f"{'START':<17} {'TASK':<22} {'STATUS':<15} {'MIN':>4}  SUMMARY")
+    for start, tid, r in sorted(rows, key=lambda x: x[0])[-a.last:]:
+        mins = "-"
+        if r.get("end"):
+            mins = str(round((parse_time(r["end"]) - parse_time(start)).total_seconds() / 60))
+        print(f"{fmt(parse_time(start)):<17} {tid:<22} {r['status']:<15} {mins:>4}  {r.get('summary', '')[:80]}")
+
+
+def cmd_show(a):
+    rr = runs(a.id)
+    if not rr:
+        die(f"no runs of {a.id}")
+    r = next((x for x in rr if x["run"] == a.run), None) if a.run else rr[-1]
+    if not r:
+        die(f"run {a.run} not found (claude-task history {a.id})")
+    path = os.path.join(RUNS, a.id, r["run"], "report.md")
+    if os.path.exists(path):
+        print(open(path, encoding="utf-8").read().rstrip())
+    else:
+        print(f"{a.id} {r['run']}: {r['status']} — {r.get('summary', '')}")
+
+
+def cmd_run(a):
+    registry(a.id)
+    os.makedirs(RUNDIR, exist_ok=True)
+    open(os.path.join(RUNDIR, f"{a.id}.manual"), "w").close()
+    systemctl("start", "--no-block", f"claude-task-{a.id}.service")
+    print(f"{a.id} started; result: claude-task history {a.id}")
+
+
+def cmd_enable(a, on):
+    reg = registry(a.id)
+    if on:
+        task = read_task(a.id)
+        if fingerprint(task) != reg["fingerprint"]:
+            die(f"{a.id} changed since registration: claude-task add {a.id}")
+        until = parse_time(reg["until"])
+        occ = occurrences(reg["schedule"], now(), until)
+        if not occ:
+            die(f"{a.id} has no runs left before {fmt(until)}: claude-task add {a.id} --until ...")
+        login_covers(occ[-1] + dt.timedelta(seconds=task["max_duration"] + LOCK_WAIT))
+        systemctl("enable", "--now", f"claude-task-{a.id}.timer")
+    else:
+        systemctl("disable", "--now", f"claude-task-{a.id}.timer", check=False)
+    reg["enabled"] = on
+    if on:
+        reg["checked"] = now().isoformat()
+    save_registry(reg)
+    journal(f"{'enable' if on else 'disable'} {a.id}")
+    print(f"{a.id} {'enabled' if on else 'disabled'}")
+
+
+def cmd_remove(a):
+    registry(a.id)
+    if not confirm(f"Remove the schedule of {a.id} (task file and run history are kept)?", a.yes):
+        sys.exit(3)
+    systemctl("disable", "--now", f"claude-task-{a.id}.timer", check=False)
+    for kind in ("timer", "service"):
+        try:
+            os.remove(unit(a.id, kind))
+        except FileNotFoundError:
+            pass
+    systemctl("daemon-reload")
+    os.remove(reg_path(a.id))
+    journal(f"remove {a.id}")
+    print(f"{a.id} removed; task file {task_path(a.id)} and runs kept")
+
+
+# --- Execution --------------------------------------------------------------------------------------
+
+def rules(task):
+    """--allowedTools rules: reading anywhere, editing the OKF memory, read-only commands, and what
+    the task lists."""
+    out = ["Read", "Glob", "Grep", f"Edit(/{OKF}/**)"]
+    for path in (os.path.join(SHARE, "readonly-commands"), LOCAL_RULES):
+        try:
+            for line in open(path):
+                line = line.strip()
+                if line and not line.startswith("#"):
+                    out.append(f"Bash({line})")
+        except FileNotFoundError:
+            pass
+    out += [f"Bash({x})" for x in task["allowed"]]
+    for s in task["scripts"]:
+        p = os.path.normpath(os.path.join(TASKS, s))
+        out += [f"Bash({p})", f"Bash({p} *)"]
+    return out
+
+
+def denied():
+    out = []
+    try:
+        for line in open(os.path.join(SHARE, "denied-commands")):
+            line = line.strip()
+            if line and not line.startswith("#"):
+                out.append(f"Bash({line})")
+    except FileNotFoundError:
+        pass
+    return out
+
+
+def build_prompt(task, run, until):
+    text = open(os.path.join(SHARE, "prompt.md"), encoding="utf-8").read()
+    listed = "\n".join(f"- `{x}`" for x in task["allowed"]) or "- (none)"
+    scripts = "\n".join(f"- `{os.path.normpath(os.path.join(TASKS, s))}`" for s in task["scripts"]) or "- (none)"
+    values = {"ID": task["id"], "RUN": run, "HOST": socket.gethostname(), "UNTIL": fmt(until),
+              "AUTHORIZATION": task["authorization"], "ALLOWED": listed, "SCRIPTS": scripts,
+              "INSTRUCTIONS": task["instructions"], "WORKDIR": WORKDIR, "OKF": OKF, "DATE": now().astimezone().strftime("%Y-%m-%d")}
+    for k, v in values.items():
+        text = text.replace("{{" + k + "}}", v)
+    return text
+
+
+def okf_commit(tid, run, status):
+    if not os.path.isdir(os.path.join(OKF, ".git")):
+        return "no git repository"
+    git = ["git", "-C", OKF, "-c", f"user.name=claude-task/{tid}", "-c", "user.email=claude-task@localhost"]
+    if not subprocess.run(git + ["status", "--porcelain"], capture_output=True, text=True).stdout.strip():
+        return "unchanged"
+    subprocess.run(git + ["add", "-A"], check=False)
+    r = subprocess.run(git + ["commit", "-q", "-m", f"task:{tid} {run}: {status}"], capture_output=True, text=True)
+    return "committed" if r.returncode == 0 else f"commit failed: {r.stderr.strip()[:200]}"
+
+
+def notify(tid, result, policy):
+    d = defaults()
+    to = d["CLAUDE_TASK_MAIL_TO"]
+    policy = policy or d["CLAUDE_TASK_MAIL_ON"]
+    if not to or policy == "never" or (policy == "problems" and result["status"] not in PROBLEMS):
+        return
+    send_mail(to, f"{tid}: {result['status']}", "\n".join([
+        f"Task:    {tid}", f"Run:     {result.get('run', '-')}", f"Status:  {result['status']}",
+        f"Summary: {result.get('summary', '')}", "",
+        *(f"Proposal: {p}" for p in result.get("proposals", [])),
+        "", f"Report: claude-task show {tid} {result.get('run', '')}".rstrip()]))
+
+
+def send_mail(to, subject, body):
+    host = socket.gethostname()
+    msg = f"To: {to}\nSubject: [claude-task] {host} {subject}\nContent-Type: text/plain; charset=utf-8\n\n{body}\n"
+    try:
+        r = subprocess.run([SENDMAIL, "-t"], input=msg.encode(), capture_output=True, timeout=60)
+        journal(f"mail to {to}: {subject}" + ("" if r.returncode == 0 else f" FAILED: {r.stderr.decode()[:200]}"))
+    except (OSError, subprocess.TimeoutExpired) as e:
+        journal(f"mail to {to} failed: {e}")
+
+
+def finish(tid, d, result, policy):
+    result["end"] = now().isoformat()
+    write_result(d, result)
+    journal(f"exec {tid} {result['run']}: {result['status']} — {result.get('summary', '')[:200]}")
+    notify(tid, result, policy)
+
+
+def cmd_exec(a):
+    tid = a.id
+    reg = registry(tid)
+    marker = os.path.join(RUNDIR, f"{tid}.manual")
+    trigger = "manual" if os.path.exists(marker) else "timer"
+    if trigger == "manual":
+        os.remove(marker)
+    run, d = new_run(tid)
+    result = {"run": run, "trigger": trigger, "start": now().isoformat(), "status": "error", "summary": ""}
+    try:
+        task = read_task(tid)
+    except SystemExit:
+        result.update(status="refused-changed", summary="task file missing or not valid")
+        finish(tid, d, result, "")
+        return 1
+    policy = task["notify"]
+    until = parse_time(reg["until"])
+    if fingerprint(task) != reg["fingerprint"]:
+        result.update(status="refused-changed",
+                      summary=f"task or scripts changed since registration: review, then claude-task add {tid}")
+        finish(tid, d, result, policy)
+        return 1
+    if now() >= until:
+        systemctl("disable", "--now", f"claude-task-{tid}.timer", check=False)
+        result.update(status="expired", summary=f"validity ended {fmt(until)}: timer disabled")
+        finish(tid, d, result, policy)
+        return 0
+    end = login_end()
+    if not end or end <= now() + dt.timedelta(seconds=task["max_duration"]):
+        result.update(status="skipped-login", summary=f"login of Claude Code ends {fmt(end)}: claude-remote login")
+        finish(tid, d, result, policy)
+        return 1
+    os.makedirs(RUNDIR, exist_ok=True)
+    lock = open(os.path.join(RUNDIR, "lock"), "w")
+    waited = 0
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if waited >= LOCK_WAIT:
+                result.update(status="skipped-busy", summary=f"another task still running after {LOCK_WAIT // 60} min")
+                finish(tid, d, result, policy)
+                return 1
+            time.sleep(10)
+            waited += 10
+    result["start"] = now().isoformat()
+    prompt = build_prompt(task, run, until)
+    with open(os.path.join(d, "prompt.md"), "w", encoding="utf-8") as f:
+        f.write(prompt)
+    cmd = [claude_bin(), "-p", "--output-format", "json", "--permission-mode", "dontAsk",
+           "--max-turns", str(task["max_turns"]), "--no-session-persistence",
+           "--json-schema", json.dumps(SCHEMA)]
+    model = defaults()["CLAUDE_TASK_MODEL"]
+    if model:
+        cmd += ["--model", model]
+    cmd += ["--disallowedTools", *denied(), "--allowedTools", *rules(task)]
+    with open(os.path.join(d, "command.json"), "w") as f:
+        json.dump(cmd, f, indent=1)
+    out_path = os.path.join(d, "output.json")
+    with open(out_path, "wb") as out, open(os.path.join(d, "stderr.txt"), "wb") as err:
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=out, stderr=err, cwd=WORKDIR,
+                             env={**os.environ, "HOME": "/root"}, start_new_session=True)
+        try:
+            p.communicate(prompt.encode(), timeout=task["max_duration"])
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGTERM)
+            try:
+                p.wait(30)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
+            result.update(status="timeout", summary=f"stopped after {task['max_duration'] // 60} min")
+    if result["status"] != "timeout":
+        try:
+            o = json.load(open(out_path))
+        except ValueError:
+            o = {}
+        so = o.get("structured_output") or {}
+        if so.get("status") in OUTCOMES:
+            result.update(status=so["status"], summary=so.get("summary", ""),
+                          proposals=so.get("proposals") or [])
+            report = so.get("report", "")
+        else:
+            result.update(status="failed", summary=("Claude Code error: " if o.get("is_error") else
+                                                    "no structured result: ") + str(o.get("result", ""))[:200])
+            report = str(o.get("result", ""))
+        result["exit_code"] = p.returncode
+        if o.get("total_cost_usd") is not None:
+            result["cost_usd"] = o["total_cost_usd"]
+        with open(os.path.join(d, "report.md"), "w", encoding="utf-8") as f:
+            f.write(f"# Task {tid}, run {run}\n\nStatus: {result['status']}\n\nSummary: {result['summary']}\n\n")
+            if result.get("proposals"):
+                f.write("## Proposals (not executed)\n\n" + "".join(f"- {x}\n" for x in result["proposals"]) + "\n")
+            f.write("## Report\n\n" + report.strip() + "\n")
+    result["okf"] = okf_commit(tid, run, result["status"])
+    finish(tid, d, result, policy)
+    return 1 if result["status"] in ("failed", "timeout", "error") else 0
+
+
+def cmd_check(a):
+    """Runs missed while the host or the timer was down, problems since the last check, tasks and
+    login about to end. Called at boot and daily by claude-task-check.timer (--notify: mail)."""
+    t, lines = now(), []
+    login = login_end()
+    for reg in registry():
+        since = parse_time(reg.get("checked") or reg["registered"])
+        until = parse_time(reg["until"])
+        upto = min(t - dt.timedelta(seconds=MATCH_WINDOW), until)
+        if reg.get("enabled", True) and upto > since:
+            starts = [parse_time(r["start"]) for r in runs(reg["id"]) if r.get("trigger") == "timer"]
+            for o in occurrences(reg["schedule"], since, upto):
+                if not any(o - dt.timedelta(minutes=2) <= s <= o + dt.timedelta(seconds=MATCH_WINDOW) for s in starts):
+                    lines.append(f"{reg['id']}: run of {fmt(o)} missed (host or timer not running): not recovered")
+                    journal(f"missed {reg['id']} {o.isoformat()}")
+        for r in runs(reg["id"]):
+            if parse_time(r["start"]) > since and r["status"] in PROBLEMS:
+                lines.append(f"{reg['id']}: {r['run']} {r['status']} — {r.get('summary', '')[:120]}")
+        state, nxt = state_of(reg)
+        if state == "active" and until - t < dt.timedelta(days=3):
+            lines.append(f"{reg['id']}: valid until {fmt(until)} (claude-task add {reg['id']} to extend)")
+        if state == "active" and nxt and (not login or login < nxt):
+            lines.append(f"{reg['id']}: next run {fmt(nxt)} after the end of the login ({fmt(login)}): claude-remote login")
+        if upto > since:
+            reg["checked"] = upto.isoformat()
+            save_registry(reg)
+    if lines:
+        print("\n".join(lines))
+        if a.notify:
+            to = defaults()["CLAUDE_TASK_MAIL_TO"]
+            if to and defaults()["CLAUDE_TASK_MAIL_ON"] != "never":
+                send_mail(to, f"check: {len(lines)} item(s)", "\n".join(lines))
+    elif not a.notify:
+        print("nothing to report")
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="claude-task", description=(
+        "Scheduled tasks carried out by the Claude agent of this host. A task is "
+        f"{TASKS}/<id>.md; see the README of the tool for its format."))
+    ap.add_argument("-V", "--version", action="version", version=f"claude-task {VERSION}")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("add", help="register or re-register a task (checks schedule, validity and login)")
+    p.add_argument("id")
+    p.add_argument("--until", help=f"end of validity, 'YYYY-MM-DD HH:MM' (default and maximum: {MAX_DAYS} days)")
+    p.add_argument("--yes", "-y", action="store_true")
+    sub.add_parser("list", help="tasks, state, next run, validity, last result")
+    p = sub.add_parser("history", help="runs: start, task, status, duration, summary")
+    p.add_argument("id", nargs="?")
+    p.add_argument("--last", type=int, default=20)
+    p = sub.add_parser("show", help="report of a run (default: the last one)")
+    p.add_argument("id")
+    p.add_argument("run", nargs="?")
+    for name, text in (("run", "run now, outside the schedule"), ("enable", "resume the schedule"),
+                       ("disable", "suspend the schedule")):
+        sub.add_parser(name, help=text).add_argument("id")
+    p = sub.add_parser("remove", help="remove the schedule (task file and runs are kept)")
+    p.add_argument("id")
+    p.add_argument("--yes", "-y", action="store_true")
+    p = sub.add_parser("check", help="missed runs, problems, validity and login about to end")
+    p.add_argument("--notify", action="store_true", help="send them by mail (used by the check timer)")
+    p = sub.add_parser("exec", help=argparse.SUPPRESS)
+    p.add_argument("id")
+    a = ap.parse_args()
+    if os.geteuid() != 0 and a.cmd not in ("list", "history", "show") and not ENV("CLAUDE_TASK_TEST"):
+        die("root required")
+    rc = {"add": cmd_add, "list": cmd_list, "history": cmd_history, "show": cmd_show, "run": cmd_run,
+          "enable": lambda x: cmd_enable(x, True), "disable": lambda x: cmd_enable(x, False),
+          "remove": cmd_remove, "check": cmd_check, "exec": cmd_exec}[a.cmd](a)
+    sys.exit(rc or 0)
+
+
+if __name__ == "__main__":
+    main()

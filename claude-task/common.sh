@@ -1,0 +1,28 @@
+# claude-task/common.sh — paths shared by install, check and uninstall. Read with source after
+# lib/common.sh.
+# shellcheck shell=bash
+# shellcheck disable=SC2034 # variables used by the scripts that load this file
+
+S="$PIN_SYSROOT"
+SCRIPT_SRC="$PIN_TOOL_DIR/claude-task"
+SCRIPT_DST="$S/usr/local/sbin/claude-task"
+SHARE_DST="$S/usr/local/share/claude-task"
+SHARE_FILES="prompt.md readonly-commands denied-commands"
+UNIT_DIR="$S/etc/systemd/system"
+UNIT_FILES="claude-task-check.service claude-task-check.timer"
+DEFAULTS_SRC="$PIN_TOOL_DIR/defaults"
+DEFAULTS_DST="$S/etc/default/claude-task"
+TASKS="$S/root/claude/TASKS"
+TASK_DIRS="$TASKS $TASKS/scripts $TASKS/runs"
+STATE="$S/var/lib/claude-task"
+
+# registered_tasks: ids of the tasks registered (state files), one per line.
+registered_tasks() {
+    [ -d "$STATE" ] || return 0
+    find "$STATE" -maxdepth 1 -name '*.json' -printf '%f\n' | sed 's/\.json$//' | sort
+}
+
+# check_timer_active: 0 if the check timer is enabled and active (always 1 in a sandbox).
+check_timer_active() {
+    [ -z "$S" ] && systemctl is-enabled --quiet claude-task-check.timer && systemctl is-active --quiet claude-task-check.timer
+}

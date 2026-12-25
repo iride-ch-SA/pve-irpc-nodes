@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# claude-task/check — state of the claude-task installation.
+# Codes: 0 installed and consistent, 1 not installed, 2 installed but diverging.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=claude-task/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+if [ ! -e "$SCRIPT_DST" ]; then
+    echo "missing  script $SCRIPT_DST"
+    exit 1
+fi
+rc=0
+line() { # line label destination source
+    if [ ! -e "$2" ]; then echo "missing  $1 $2"; rc=2
+    elif ! cmp -s "$2" "$3"; then echo "differs  $1 $2 (content differs from the repository)"; rc=2
+    else echo "ok       $1 $2"; fi
+}
+line script "$SCRIPT_DST" "$SCRIPT_SRC"
+for f in $SHARE_FILES; do line file "$SHARE_DST/$f" "$PIN_TOOL_DIR/$f"; done
+for f in $UNIT_FILES; do line unit "$UNIT_DIR/$f" "$PIN_TOOL_DIR/units/$f"; done
+if [ -z "$S" ]; then
+    if check_timer_active; then echo "ok       claude-task-check.timer enabled"
+    else echo "differs  claude-task-check.timer not enabled"; rc=2; fi
+fi
+for d in $TASK_DIRS; do
+    [ -d "$d" ] || { echo "missing  folder $d"; rc=2; }
+done
+n=$(registered_tasks | grep -c . || true)
+echo "info     $n task(s) registered"
+grep -q '^CLAUDE_TASK_MAIL_TO=..*' "$DEFAULTS_DST" 2>/dev/null || echo "info     no mail recipient in $DEFAULTS_DST"
+exit "$rc"

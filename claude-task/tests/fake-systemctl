@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# fake-systemctl — records the calls of claude-task in $FAKE_DIR/systemctl.
+echo "$*" >> "$FAKE_DIR/systemctl"

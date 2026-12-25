@@ -1,0 +1,24 @@
+# denied-commands — Claude Code permission rules for the Bash tool (one per line, without
+# "Bash(...)") denied to unattended tasks, also when a read-only rule or the task's own list matches:
+# options that turn a reading command into one that changes state. Deny rules apply to every part of
+# a compound command.
+journalctl *--vacuum*
+journalctl *--rotate*
+journalctl *--flush*
+journalctl *--relinquish*
+journalctl *--setup-keys*
+smartctl *-t *
+smartctl *--test*
+smartctl *-X*
+smartctl *--abort*
+smartctl *-s *
+smartctl *--smart*
+smartctl *-o *
+smartctl *--offlineauto*
+smartctl *-S *
+smartctl *--saveauto*
+smartctl *--set*
+sort *-o*
+sort *--output*
+ss *-K*
+ss *--kill*

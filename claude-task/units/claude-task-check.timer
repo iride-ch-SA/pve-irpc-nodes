@@ -1,0 +1,11 @@
+# Installed by pin (pve-irpc-nodes, tool claude-task).
+[Unit]
+Description=claude-task check at boot and daily
+
+[Timer]
+OnBootSec=10min
+OnCalendar=*-*-* 07:40
+Persistent=false
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,172 @@
+# claude-task — scheduled tasks carried out by the Claude agent, unattended
+
+A command, `claude-task`, that runs tasks written by the operator at set times — once or recurring,
+for at most 30 days — by starting the Claude agent of the host non-interactively in `/root/claude`,
+so with its rules (`CLAUDE.md`) and its OKF memory. Each run has a result, a report and a summary
+line; runs can be listed, missed runs and problems are reported, also by mail.
+
+## Purpose and scope
+
+Recurring checks and maintenance (disk health, backups, updates available, …) carried out by the agent
+with the same memory and rules as an interactive session, without an operator present, with limits
+that keep the autonomy small:
+
+- at most 30 days of validity per task, and never beyond the end of the claude.ai login;
+- read-only by default; anything else only if the task lists it, as written by the operator;
+- what needs a permission and is not listed is **not executed**: it becomes a proposal in the report;
+- a task or script changed after registration is not run until it is registered again;
+- runs missed while the host was down are **not recovered**: they are reported.
+
+Out of scope: tasks lasting more than 6 hours, more than about one run an hour, interaction during a
+run, recovery of missed runs.
+
+## Requirements and dependencies
+
+- Proxmox VE 9.x or Proxmox Backup Server 4.x (systemd 257, `systemd-analyze`).
+- Dependencies checked by `pin install`: Debian package `python3`; the tool
+  [`claude-remote`](../claude-remote/README.md), which brings Claude Code, the working folder
+  ([`claude-env`](../claude-env/README.md)) and `claude-remote login` for the renewal of the login.
+- A valid claude.ai login of Claude Code for root (`claude-remote login`).
+- For mail: `/usr/sbin/sendmail` (postfix on Proxmox VE) able to deliver outside the host.
+
+## A task
+
+`/root/claude/TASKS/<id>.md` (`id`: lower-case letters, digits, `-`), written by the operator:
+
+```markdown
+---
+schedule: "Mon *-*-* 07:15"        # systemd OnCalendar; a date such as "2027-01-05 03:00" runs once
+until: "2027-01-20 00:00"          # optional; default and maximum: 30 days from registration
+max_duration: 30min                # optional, 1min–6h, default 30min
+max_turns: 60                      # optional, default 60
+authorization: read-only           # read-only (default) | listed
+allowed:                           # only with authorization: listed; Claude Code Bash rules
+  - zpool scrub internal-ssd
+scripts:                           # optional, executables under TASKS/scripts
+  - scripts/smart-report.sh
+notify: problems                   # optional: problems | always | never
+description: weekly disk check     # optional
+---
+Check the SSD: SMART attributes, kernel errors, ZFS. Compare with the disk anomaly in OKF and update
+it. If the reallocated sectors grow, say so in the summary.
+```
+
+## How it works
+
+- **Registration** (`claude-task add <id>`): checks front matter, schedule (`systemd-analyze calendar`),
+  number of runs (at most 744 in the period, about one an hour), validity (at most 30 days) and the
+  login: it must last until the last run plus its duration. If it ends earlier, from a terminal it
+  offers `claude-remote login`; otherwise registration is refused (`--until` to shorten). It shows the
+  plan (runs, first and last, authorisation, commands, scripts), asks for confirmation, writes
+  `claude-task-<id>.timer` and `.service` in `/etc/systemd/system` (`Persistent=false`) and enables the
+  timer. It records in `/var/lib/claude-task/<id>.json` the SHA-256 of the task file and of its scripts.
+- **Run** (`claude-task exec <id>`, from the timer): refuses if task or scripts changed since
+  registration; stops the timer when the validity is over; skips if the login ends before the run
+  could end; waits up to 30 minutes for another task (one task at a time), then skips. Then:
+
+  ```sh
+  claude -p --output-format json --permission-mode dontAsk --max-turns N --no-session-persistence \
+         --json-schema <result schema> --disallowedTools <denied-commands> --allowedTools <rules>
+  ```
+
+  in `/root/claude` with `HOME=/root`, the prompt (`prompt.md`: unattended rules, authorisation, task)
+  on standard input, stopped after `max_duration`. Allowed: `Read`, `Glob`, `Grep` anywhere;
+  `Edit(//root/claude/OKF/**)`; the commands of `readonly-commands` (plus
+  `/etc/claude-task/readonly-commands.local`); the task's `allowed` and `scripts`. Denied in any case:
+  `denied-commands` (options that change state, such as `smartctl -t`, `journalctl --vacuum`). In
+  `dontAsk` mode every other call is denied without asking (Claude Code documentation, permission
+  modes).
+- **Result**: the agent ends with `status` (`ok`, `warning`, `failed`, `needs_operator`), `summary`,
+  `report` and `proposals` (`--json-schema`, field `structured_output`). Without it the run is
+  `failed`. Then the runner commits the OKF memory (`task:<id> <run>: <status>`) and sends the mail
+  according to `notify`.
+- **Check** (`claude-task-check.timer`: 10 minutes after boot and daily at 07:40): runs missed (host or
+  timer not running) since the last check, problem runs, tasks ending within 3 days, next runs after
+  the end of the login; by mail if there is anything.
+- Files of a run: `/root/claude/TASKS/runs/<id>/<date-time>/`: `prompt.md`, `command.json`,
+  `output.json`, `stderr.txt`, `report.md`, `result.json`.
+
+Statuses: `ok`, `warning`, `failed`, `needs_operator`, `timeout`, `skipped-login`, `skipped-busy`,
+`refused-changed`, `expired`, `error`; in the check: `missed`. "Problems" for mail: all but `ok`,
+`warning`, `expired`.
+
+## Commands
+
+| Command | Function |
+|---|---|
+| `claude-task add <id> [--until 'YYYY-MM-DD HH:MM'] [--yes]` | register or register again (after changing the task or to extend it) |
+| `claude-task list` | tasks: state (active, disabled, expired, done), next run, validity, last result |
+| `claude-task history [<id>] [--last N]` | runs: start, task, status, minutes, summary |
+| `claude-task show <id> [<run>]` | report of a run, default the last |
+| `claude-task run <id>` | run now (same unit, same checks) |
+| `claude-task disable\|enable <id>` | suspend or resume the timer (`enable` checks task, validity and login) |
+| `claude-task remove <id> [--yes]` | remove timer, service and registration; task file and runs are kept |
+| `claude-task check [--notify]` | the check described above |
+
+## Configuration
+
+`/etc/default/claude-task` (installed if missing, never overwritten): `CLAUDE_TASK_MAIL_TO`
+(recipients, empty: no mail), `CLAUDE_TASK_MAIL_ON` (`problems`, `always`, `never`),
+`CLAUDE_TASK_MODEL` (empty: default of Claude Code).
+
+## Installed files
+
+| Path | Mode |
+|---|---|
+| `/usr/local/sbin/claude-task` | 0755 |
+| `/usr/local/share/claude-task/prompt.md`, `readonly-commands`, `denied-commands` | 0644 |
+| `/etc/systemd/system/claude-task-check.service`, `.timer` (enabled) | 0644 |
+| `/etc/default/claude-task` (only if missing) | 0644 |
+| `/root/claude/TASKS`, `TASKS/scripts`, `TASKS/runs`, `/var/lib/claude-task` | 0700 |
+
+Per task, written by `claude-task add`: `/etc/systemd/system/claude-task-<id>.timer` and `.service`.
+
+## Security
+
+- The agent runs as **root** on the host. The permission rules of Claude Code restrict what it runs
+  but are not a security boundary around the programs (Claude Code documentation: rules cover the
+  usual invocation). The real limits are the short validity, the read-only default, the review of
+  task and scripts at registration (fingerprint) and the reports.
+- `readonly-commands` lists commands that read state; options that change it are in
+  `denied-commands`. Review both before adding local rules.
+- A run consumes the limits of the Claude subscription of the login.
+- The OKF memory is also written by interactive sessions: one task at a time is guaranteed, not the
+  absence of an interactive session in the same moment; git records both.
+
+## Installation
+
+```sh
+pin install claude-task --dry-run
+pin install claude-task
+pin status claude-task
+```
+
+## Tests
+
+Facts, 2026-12-25, Proxmox VE 9.3 node, Claude Code 2.1.353:
+
+- `tests/run-tests.sh` (fake Claude Code, systemctl and sendmail; nothing on the system), 50 cases
+  passed: registration (validity beyond 30 days refused, login ending earlier refused without a
+  terminal, invalid schedule, more than one run an hour, `allowed` without `listed`, script outside
+  `TASKS/scripts`, unknown key), arguments passed to Claude Code, working folder, prompt, structured
+  result, report with proposals, OKF commit, mail (always and on problems), run without structured
+  result and with a Claude Code error, task or script changed after registration, expired login,
+  validity ended (timer disabled), `list`, `history`, `show`, missed runs reported once and by mail,
+  `disable`, `remove`.
+- Two real runs of Claude Code in a temporary working folder (test `CLAUDE.md` and OKF, fake
+  systemctl): options accepted, structured result returned (31 s); `uptime`, `zpool list` and
+  `pwd; uptime` run; `touch /tmp/…` denied and the file not created; a write to an OKF folder other than
+  the allowed one denied; in the second run the agent wrote its entry in the test OKF and the runner
+  committed it; the real OKF memory untouched. The first run showed that the prompt named
+  `/root/claude/OKF` literally; fixed (the prompt carries the real paths).
+- Registration with the real login (ending 2027-01-17) and a default validity of 30 days: refused with
+  the request to renew or shorten, as designed.
+
+Not yet tested: installation through `pin` on a node, real timers and the check timer, delivery of the
+mail outside the host, a run reaching `max_duration`, two tasks at the same time (lock),
+Proxmox Backup Server.
+
+## Rollback
+
+`claude-task remove <id>` for every task, then `pin uninstall claude-task`. Task files and run history
+stay in `/root/claude/TASKS`.

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# fake-claude — stands in for Claude Code in the claude-task tests.
+# auth status --json: login ending at $FAKE_LOGIN_END (empty: not signed in).
+# -p: records its arguments and standard input in $FAKE_DIR, writes to the OKF memory and prints a
+# result according to $FAKE_MODE (ok, nostruct, error, sleep).
+if [ "${1:-}" = auth ]; then
+    if [ -n "${FAKE_LOGIN_END:-}" ]; then
+        printf '{\n  "loggedIn": true,\n  "authMethod": "claude.ai",\n  "email": "x@example.invalid",\n  "loginExpiresAt": "%s"\n}\n' "$FAKE_LOGIN_END"
+    else
+        printf '{\n  "loggedIn": false\n}\n'
+    fi
+    exit 0
+fi
+printf '%s\n' "$@" > "$FAKE_DIR/args"
+cat > "$FAKE_DIR/stdin"
+pwd > "$FAKE_DIR/cwd"
+case "${FAKE_MODE:-ok}" in
+    ok)
+        echo "- task entry" >> "$CLAUDE_TASK_WORKDIR/OKF/log.md"
+        printf '{"type":"result","subtype":"success","is_error":false,"result":"done","total_cost_usd":0.01,"structured_output":{"status":"warning","summary":"disk ok, one finding","report":"## Facts\\n- all good","proposals":["run zpool scrub"]}}\n' ;;
+    nostruct)
+        printf '{"type":"result","subtype":"success","is_error":false,"result":"I could not finish"}\n' ;;
+    error)
+        printf '{"type":"result","subtype":"success","is_error":true,"result":"Not logged in"}\n'; exit 1 ;;
+    sleep)
+        sleep 300 ;;
+esac

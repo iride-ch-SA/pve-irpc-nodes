@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# claude-task/install — installs the claude-task command, its prompt and rule files, the check timer,
+# /etc/default/claude-task (only if missing) and the folders /root/claude/TASKS (0700).
+# Called by pin: pin install claude-task [--dry-run] [--yes]
+# Dependencies (python3, claude-remote with Claude Code) are checked and installed by pin first.
+# Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=claude-task/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+[ $# -eq 0 ] || { err "unknown option for claude-task install: $1"; exit 2; }
+require_root || exit 2
+if [ -z "$S" ]; then
+    fail=0
+    for c in python3 systemctl systemd-analyze; do
+        command -v "$c" >/dev/null 2>&1 || { err "$c missing"; fail=1; }
+    done
+    [ -d /root/claude ] || { err "/root/claude missing (pin install claude-env)"; fail=1; }
+    [ "$fail" -eq 0 ] || exit 2
+    [ -x /usr/sbin/sendmail ] || warn "/usr/sbin/sendmail missing: no mail notifications"
+fi
+
+changes=0
+plan_file "$SCRIPT_DST" "$SCRIPT_SRC" "command $(shown "$SCRIPT_DST")" || changes=1
+for f in $SHARE_FILES; do
+    plan_file "$SHARE_DST/$f" "$PIN_TOOL_DIR/$f" || changes=1
+done
+units_changed=0
+for f in $UNIT_FILES; do
+    plan_file "$UNIT_DIR/$f" "$PIN_TOOL_DIR/units/$f" || { changes=1; units_changed=1; }
+done
+enable_timer=0
+if [ -z "$S" ] && ! check_timer_active; then
+    item "enable  claude-task-check.timer (at boot and daily: missed runs, problems)"
+    changes=1 enable_timer=1
+fi
+if [ ! -e "$DEFAULTS_DST" ]; then
+    item "new     configuration $(shown "$DEFAULTS_DST") (mail settings)"
+    changes=1
+fi
+new_dirs=""
+for d in $TASK_DIRS $STATE; do
+    [ -d "$d" ] || new_dirs="$new_dirs $d"
+done
+if [ -n "$new_dirs" ]; then
+    item "new     folders$(for d in $new_dirs; do printf ' %s' "$(shown "$d")"; done) (0700)"
+    changes=1
+fi
+
+if [ "$changes" -eq 0 ]; then
+    echo "claude-task $(tool_version) already installed: no changes"
+    exit 0
+fi
+if [ "$PIN_DRY_RUN" = "1" ]; then
+    echo "[dry-run] no changes made"
+    exit 0
+fi
+confirm "Proceed?" || { log "installation cancelled"; exit 3; }
+
+for f in "$SCRIPT_DST" $(for f in $SHARE_FILES; do echo "$SHARE_DST/$f"; done) \
+         $(for f in $UNIT_FILES; do echo "$UNIT_DIR/$f"; done); do
+    [ ! -e "$f" ] || backup_file "$f"
+done
+install_file "$SCRIPT_SRC" "$SCRIPT_DST" 0755
+for f in $SHARE_FILES; do
+    install_file "$PIN_TOOL_DIR/$f" "$SHARE_DST/$f" 0644
+done
+for f in $UNIT_FILES; do
+    install_file "$PIN_TOOL_DIR/units/$f" "$UNIT_DIR/$f" 0644
+done
+[ -e "$DEFAULTS_DST" ] || install_file "$DEFAULTS_SRC" "$DEFAULTS_DST" 0644
+for d in $new_dirs; do
+    mkdir -p "$d"
+    chmod 0700 "$d"
+    note "created $d"
+done
+if [ -z "$S" ]; then
+    [ "$units_changed" -eq 0 ] || systemctl daemon-reload
+    [ "$enable_timer" -eq 0 ] || systemctl enable --now --quiet claude-task-check.timer
+fi
+log "claude-task $(tool_version) installed$(backup_where)"
+[ -n "$(registered_tasks)" ] || echo "First task: write $(shown "$TASKS")/<id>.md (see the README), then claude-task add <id>"
+grep -q '^CLAUDE_TASK_MAIL_TO=..*' "$DEFAULTS_DST" 2>/dev/null ||
+    echo "Mail notifications: set CLAUDE_TASK_MAIL_TO in $(shown "$DEFAULTS_DST")"

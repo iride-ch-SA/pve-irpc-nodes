@@ -1,0 +1,8 @@
+# Installed by pin (pve-irpc-nodes, tool claude-task).
+[Unit]
+Description=claude-task check: missed runs, problems, validity and login about to end
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/claude-task check --notify
+Environment=HOME=/root

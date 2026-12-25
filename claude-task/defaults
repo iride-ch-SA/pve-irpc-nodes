@@ -1,0 +1,9 @@
+# /etc/default/claude-task — settings of claude-task. Installed by pin, never overwritten.
+# Mail recipients of the notifications (comma-separated); empty: no mail. Sent with
+# /usr/sbin/sendmail: the mail system of the host must deliver outside it.
+CLAUDE_TASK_MAIL_TO=
+# When to send: problems (failed, needs_operator, missed, skipped, timeout), always, never.
+# A task can override it with "notify:".
+CLAUDE_TASK_MAIL_ON=problems
+# Model for the runs; empty: the default of Claude Code.
+CLAUDE_TASK_MODEL=

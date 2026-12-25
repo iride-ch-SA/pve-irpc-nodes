@@ -1,0 +1,126 @@
+# readonly-commands — commands an unattended task may always run, as Claude Code permission rules
+# for the Bash tool (one per line, without "Bash(...)"). "cmd *" also matches the bare command; a
+# compound command runs only if every part matches. Local additions, one per line:
+# /etc/claude-task/readonly-commands.local (read after this file).
+# Only commands that read state; options that change state are denied by denied-commands. Not a
+# security boundary: Claude Code matches the command line as written (from its documentation: rules
+# cover the usual invocation, not the program).
+
+# System
+date
+date +*
+uptime *
+hostname
+hostname -f
+hostname -I
+uname *
+id *
+whoami
+free *
+df *
+du *
+lsblk *
+findmnt *
+ps *
+pgrep *
+ip -br addr
+ip -br addr show *
+ip -br link
+ip -br link show *
+ip addr show *
+ip link show *
+ip route
+ip route show *
+ss *
+journalctl *
+systemctl status *
+systemctl list-units *
+systemctl list-timers *
+systemctl is-active *
+systemctl is-enabled *
+systemctl is-failed *
+systemctl show *
+last *
+who *
+timedatectl status *
+sensors
+
+# Text
+pwd
+ls *
+cat *
+stat *
+file *
+wc *
+head *
+tail *
+grep *
+sort *
+cut *
+tr *
+column *
+diff *
+sha256sum *
+
+# Packages
+dpkg -l *
+dpkg-query *
+apt list *
+apt-cache policy *
+apt-cache show *
+
+# Disks and ZFS
+smartctl -a *
+smartctl -A *
+smartctl -H *
+smartctl -i *
+smartctl -x *
+smartctl -l *
+smartctl -c *
+zpool status *
+zpool list *
+zpool get *
+zpool history *
+zfs list *
+zfs get *
+pvs *
+vgs *
+lvs *
+
+# Proxmox VE
+pveversion *
+qm list *
+qm config *
+qm status *
+qm pending *
+qm agent * ping
+pct list *
+pct config *
+pct status *
+pvesm status *
+pvesm list *
+pvesh get *
+pvenode task list *
+pvenode task status *
+pvenode task log *
+pvecm status *
+ha-manager status *
+
+# Proxmox Backup Server
+proxmox-backup-manager datastore list *
+proxmox-backup-manager datastore show *
+proxmox-backup-manager task list *
+proxmox-backup-manager garbage-collection status *
+proxmox-backup-manager verify-job list *
+proxmox-backup-manager prune-job list *
+proxmox-backup-manager sync-job list *
+proxmox-backup-manager versions *
+
+# Tools of this repository
+pin status *
+pin list *
+claude-remote status
+claude-remote login-status
+claude-task list
+claude-task history *
+claude-task show *

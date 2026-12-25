@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# fake-sendmail — stores the message in $FAKE_DIR/mail.
+cat >> "$FAKE_DIR/mail"
+echo "----" >> "$FAKE_DIR/mail"
