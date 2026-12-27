@@ -23,7 +23,7 @@ run, recovery of missed runs.
 ## Requirements and dependencies
 
 - Proxmox VE 9.x or Proxmox Backup Server 4.x (systemd 257, `systemd-analyze`).
-- Dependencies checked by `pin install`: Debian package `python3`; the tool
+- Dependencies checked by `pin install`: Debian packages `python3`, `whiptail`, `less`; the tool
   [`claude-remote`](../claude-remote/README.md), which brings Claude Code, the working folder
   ([`claude-env`](../claude-env/README.md)) and `claude-remote login` for the renewal of the login.
 - A valid claude.ai login of Claude Code for root (`claude-remote login`).
@@ -53,28 +53,37 @@ it. If the reallocated sectors grow, say so in the summary.
 
 ## Writing a task: `claude-task-new`
 
-A guided procedure in the terminal, one question at a time, each with a proposed value (Enter accepts
-it); Ctrl+C leaves without writing anything:
+`claude-task-new [<id>]` opens a form in the terminal (whiptail, the look of the Debian installer),
+for a new task or an existing one, from any folder:
 
-1. `id`; an existing file is replaced only after confirmation, with a copy in `/root/claude/ARCHIVE`.
-2. The goal, in the operator's words. On request the agent writes a draft (`claude-task assist`,
-   1–3 minutes): it reads `CLAUDE.md`, the OKF memory and the state of the host with the read-only
-   commands, changes nothing, and proposes description, instructions, schedule, duration,
-   authorisation, commands, scripts and notes. Every field is then shown and can be changed.
-3. Instructions, in `$VISUAL`, `$EDITOR`, `nano` or `vi`.
-4. Description; schedule, checked with `systemd-analyze calendar` and its next runs shown; validity;
-   maximum duration.
-5. Authorisation: `read-only`, or `listed` with each command proposed by the agent accepted one by one,
-   plus the operator's own.
-6. Scripts proposed by the agent: shown in full; written to `TASKS/scripts` (0700) only if the operator
-   accepts them, optionally after editing. A script with the same name and a different content is
-   never overwritten. Existing scripts can be added by name.
-7. Mail (`notify`).
-8. The file is shown and checked (`claude-task validate`); on request the agent reviews it (verdict
-   `ok`, `improve` or `unsafe`, with comments); then it is written (0600) and `claude-task add`
-   shows the plan and asks for the registration.
+- **Summary**: every setting on one screen (description, instructions, schedule in words with the
+  number of runs and the next one, validity, maximum duration, authorisation, scripts, mail), with
+  the state of the check ("ready to save" or what is missing) and the actions. Open a setting to
+  change it; Back returns to the summary; nothing is written until *Save*.
+- **Settings**: instructions read (in `less` when long) or edited in `$VISUAL`, `$EDITOR`, `nano` or
+  `vi`; schedule built from *once*, *every day*, *days of the week*, *every month*, *every few hours*
+  or a free `OnCalendar` expression, always with its next runs within the validity before it is
+  used; validity chosen among 30 days, the end of the login (when it comes earlier), 7 or 14 days or
+  a date, each with its number of runs; duration, authorisation and allowed commands one by one,
+  scripts to read and select, mail.
+- **Agent**, on request, reading only (`claude-task assist`, 1–3 minutes):
+  - *draft* from a goal written in words;
+  - *review*: a verdict, a summary of at most three sentences, the decisions left to the operator,
+    and the changes it proposes, each with the complete new value of one setting and one sentence of
+    reason;
+  - *ask for a change* in words ("run it on Saturdays", "shorter instructions"), for the whole task or
+    from the screen of one setting (only that setting).
 
-Without the agent the procedure works the same way; the file can also be written by hand.
+  Every proposed change is shown one at a time (the difference of the text for the instructions):
+  *apply*, *edit, then apply*, or *discard*; or all applied or discarded at once. A change that is not
+  valid (schedule, date, duration) is not applied. After applying, the setting stays editable from
+  its screen. Scripts proposed with a draft are shown in full and kept only if accepted; they are
+  written (0700, never over an existing file) only on save.
+- **Save**: checks the file as `claude-task add` does, writes it (0600; the previous version in
+  `/root/claude/ARCHIVE`), then on request runs `claude-task add`, which shows the plan and asks for
+  confirmation. A registered task that is changed does not run until it is registered again.
+
+The file can still be written by hand and checked with `claude-task validate`.
 
 ## How it works
 
@@ -132,8 +141,8 @@ Statuses: `ok`, `warning`, `failed`, `needs_operator`, `timeout`, `skipped-login
 | `claude-task check [--notify]` | the check described above |
 | `claude-task validate <id\|file> [--until …]` | check a task file without registering it: format, schedule, runs, login |
 | `claude-task assist --goal '…' [--context '…']` | draft of a task by the agent, as JSON (used by `claude-task-new`) |
-| `claude-task assist --review <file>` | review of a task file by the agent, as JSON |
-| `claude-task-new [<id>]` | guided writing of a task (see above) |
+| `claude-task assist --review <file> [--request '…'] [--fields a,b]` | review, or a change asked in words, as JSON: verdict, summary, changes (field, reason, new value), questions |
+| `claude-task-new [<id>]` | form to write or edit a task (see above) |
 
 `assist` starts Claude Code like a run (`dontAsk`, the read-only commands, the denied options) but
 without any `Edit` rule: the agent reads and answers, it writes nothing. Prompt:
@@ -190,8 +199,19 @@ Facts, 2026-12-25, Proxmox VE 9.3 node, Claude Code 2.1.353:
   validity ended (timer disabled), `list`, `history`, `show`, missed runs reported once and by mail,
   `disable`, `remove`; `validate` (valid file, unknown key, invalid schedule, nothing registered);
   `assist` (draft and review as JSON, goal or task in the prompt, no `Edit` rule, answer without
-  structured result, no login); `claude-task-new` driven in a pseudo-terminal (`tests/wizard-test.py`:
-  draft, script accepted and written 0700, review, file written 0600 and registered). 68 cases passed.
+  structured result, no login, unknown field, request and fields in the prompt); `claude-task-new`
+  in a pseudo-terminal with a scripted whiptail (`tests/fake-whiptail`, `tests/tui-test.py`): draft
+  with changes applied, edited, seen as a difference and discarded, script accepted (0700), review
+  with all changes applied and an invalid one refused, validity, save (0600) and registration;
+  quit without saving; weekly schedule helper and editor, save with the old file in `ARCHIVE` and
+  the warning for a registered task; change asked for one setting (only that setting proposed);
+  incomplete task not saved. 92 cases passed.
+- The form with the real whiptail in a pseudo-terminal of 100×30, screens rendered and read: start,
+  goal, proposed changes, difference, script, summary, schedule, days of the week, runs, quit.
+  Found and fixed: with `--scrolltext` Enter does not close a box (scrolling only when the text does
+  not fit; long texts in `less`); repeated tags hidden.
+- One real review through the form (agent on the real OKF memory, read-only): verdict, three-sentence
+  summary, one question, one change of the instructions with its reason and difference; OKF untouched.
 - `pin install`, `pin status` and `pin uninstall` of the tool in a sandbox (`PIN_SYSROOT`): plan,
   files, check and removal as expected.
 - One real `assist` draft with the real OKF memory (70 s): a complete, consistent task built from the
@@ -206,7 +226,7 @@ Facts, 2026-12-25, Proxmox VE 9.3 node, Claude Code 2.1.353:
 - Registration with the real login (ending 2027-01-17) and a default validity of 30 days: refused with
   the request to renew or shorten, as designed.
 
-Not yet tested: installation through `pin` on a real node, `claude-task-new` used by a person, real timers and the check timer, delivery of the
+Not yet tested: installation through `pin` on a real node, the form used by a person in a real terminal, real timers and the check timer, delivery of the
 mail outside the host, a run reaching `max_duration`, two tasks at the same time (lock),
 Proxmox Backup Server.
 

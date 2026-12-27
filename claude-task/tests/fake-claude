@@ -2,7 +2,8 @@
 # fake-claude — stands in for Claude Code in the claude-task tests.
 # auth status --json: login ending at $FAKE_LOGIN_END (empty: not signed in).
 # -p: records its arguments and standard input in $FAKE_DIR, writes to the OKF memory and prints a
-# result according to $FAKE_MODE (ok, nostruct, error, sleep, draft, review).
+# result according to $FAKE_MODE (ok, nostruct, error, sleep, draft, review; auto: draft or review
+# according to the schema asked).
 if [ "${1:-}" = auth ]; then
     if [ -n "${FAKE_LOGIN_END:-}" ]; then
         printf '{\n  "loggedIn": true,\n  "authMethod": "claude.ai",\n  "email": "x@example.invalid",\n  "loginExpiresAt": "%s"\n}\n' "$FAKE_LOGIN_END"
@@ -12,6 +13,9 @@ if [ "${1:-}" = auth ]; then
     exit 0
 fi
 printf '%s\n' "$@" > "$FAKE_DIR/args"
+if [ "${FAKE_MODE:-ok}" = auto ]; then   # assist: draft or review according to the schema asked
+    if grep -q '"changes"' "$FAKE_DIR/args"; then FAKE_MODE=review; else FAKE_MODE=draft; fi
+fi
 cat > "$FAKE_DIR/stdin"
 pwd > "$FAKE_DIR/cwd"
 case "${FAKE_MODE:-ok}" in
@@ -27,5 +31,5 @@ case "${FAKE_MODE:-ok}" in
     draft)
         printf '{"type":"result","is_error":false,"result":"","structured_output":{"description":"weekly disk check","instructions":"Read SMART of every disk.\\nCompare with OKF.","schedule":"Mon *-*-* 07:15","max_duration":"20min","authorization":"read-only","allowed":[],"scripts":[{"name":"disks.sh","purpose":"list disks","content":"#!/bin/sh\\nlsblk\\n"}],"notes":"none"}}\n' ;;
     review)
-        printf '{"type":"result","is_error":false,"result":"","structured_output":{"verdict":"improve","comments":["state the threshold"]}}\n' ;;
+        printf '%s\n' '{"type":"result","is_error":false,"result":"","structured_output":{"verdict":"improve","summary":"Two points to fix.","changes":[{"field":"notify","reason":"report every run","value":"always"},{"field":"instructions","reason":"add a threshold","value":"Read SMART of every disk.\nCompare with OKF.\nWarning if reallocated sectors grow."},{"field":"max_duration","reason":"too long","value":"99h"}],"questions":["Keep the backup window free?"]}}' ;;
 esac

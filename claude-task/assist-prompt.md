@@ -62,19 +62,41 @@ Rules for the draft:
   `#!/bin/bash`, `set -eu`, no secrets, output meant to be read by the agent). Empty list otherwise.
 - `schedule`, `max_duration` (`10min`, `1h`, at most `6h`): reasonable for the goal and the host;
   avoid the times of the backup jobs and of other tasks if you find them.
-- `notes`: what the operator should know or decide (assumptions, risks, alternatives), short.
+- `notes`: what the operator should know or decide (assumptions, risks, alternatives): at most five
+  short points.
 
 ## Review
-Review this task file before its registration:
+The operator is editing this task file in a terminal form and will see your answer in a small window,
+one proposed change at a time, each to apply, edit or discard:
 
 ```
 {{TASK}}
 ```
 
+Scripts it lists:
+
+{{SCRIPTS_CONTENT}}
+
+Request of the operator: {{REQUEST}}
+
+Fields you may change: {{FIELDS}}.
+
 Check: the instructions are clear and self-contained for an unattended agent; names (devices, VMs,
 storages, paths) exist on this host; the commands the agent will need are in the read-only list, in
 `allowed` or in a script; `allowed` entries are narrow and do not authorise more than the goal; the
 schedule and the duration fit the host (backup jobs, other tasks); the outcome levels are defined;
-nothing asks the agent to act outside its authorisation. `verdict`: `ok`, `improve` (comments to
-consider), `unsafe` (an authorisation or instruction that should not be registered as it is).
-`comments`: one item per point, concrete, with the change you suggest.
+nothing asks the agent to act outside its authorisation; nothing contradicts the rules of a run.
+With a request, do what it asks, within these checks.
+
+Answer:
+
+- `verdict`: `ok`, `improve` (changes proposed), `unsafe` (an authorisation or instruction that
+  should not be registered as it is).
+- `summary`: at most three short sentences with the essentials; do not repeat the changes.
+- `changes`: at most one item per field, only for fields you may change, only for real improvements
+  (not style alone). `value` is the complete new value, written as it must stand in the file:
+  `instructions` the whole Markdown text including the parts that stay the same; `allowed` one
+  command per line; `schedule` a systemd OnCalendar expression; `until` `YYYY-MM-DD HH:MM` or empty
+  for the default; `max_duration` such as `20min`; `authorization` `read-only` or `listed`; `notify`
+  `problems`, `always` or `never`. `reason`: one sentence.
+- `questions`: decisions only the operator can take, one short sentence each; empty if none.

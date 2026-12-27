@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 ENV = os.environ.get
 # Paths; the environment overrides are for tests only.
 WORKDIR = ENV("CLAUDE_TASK_WORKDIR", "/root/claude")
@@ -73,20 +73,34 @@ DRAFT_SCHEMA = {
     "required": ["description", "instructions", "schedule", "max_duration", "authorization", "allowed",
                  "scripts", "notes"],
 }
+FIELDS = ("description", "instructions", "schedule", "until", "max_duration", "authorization", "allowed",
+          "notify")
 REVIEW_SCHEMA = {
     "type": "object",
     "properties": {
         "verdict": {"type": "string", "enum": ["ok", "improve", "unsafe"]},
-        "comments": {"type": "array", "items": {"type": "string"}},
+        "summary": {"type": "string"},
+        "changes": {"type": "array", "items": {"type": "object", "properties": {
+            "field": {"type": "string", "enum": list(FIELDS)},
+            "reason": {"type": "string"},
+            "value": {"type": "string"}},
+            "required": ["field", "reason", "value"]}},
+        "questions": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["verdict", "comments"],
+    "required": ["verdict", "summary", "changes", "questions"],
 }
 
 
+class Failure(Exception):
+    """A refusal or an error: reported by main() (message and exit code); caught by claude-task-new,
+    which loads this file as a module."""
+    def __init__(self, msg, code=2):
+        super().__init__(msg)
+        self.code = code
+
+
 def die(msg, code=2):
-    print(f"claude-task: {msg}", file=sys.stderr)
-    journal(f"ERROR: {msg}")
-    sys.exit(code)
+    raise Failure(msg, code)
 
 
 def journal(msg):
@@ -159,7 +173,6 @@ def read_task(tid, path=None):
         die(f"{path}: front matter between '---' lines missing")
     meta, key = {}, None
     for line in m.group(1).splitlines():
-        line = re.sub(r"\s+#.*$", "", line) if not line.lstrip().startswith("- ") else line
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         item = re.match(r"\s+-\s+(.*)$", line)
@@ -169,7 +182,12 @@ def read_task(tid, path=None):
         kv = re.match(r"([a-z_]+):\s*(.*)$", line)
         if not kv:
             die(f"{path}: unreadable line: {line}")
-        key, value = kv.group(1), kv.group(2).strip().strip("'\"")
+        key, value = kv.group(1), kv.group(2).strip()
+        q = re.match(r'"([^"]*)"|\'([^\']*)\'', value)
+        if q:
+            value = q.group(1) if q.group(1) is not None else q.group(2)
+        else:
+            value = re.sub(r"\s+#.*$", "", value).strip()
         meta[key] = value if value else []
     known = {"schedule", "until", "max_duration", "max_turns", "authorization", "allowed", "scripts",
              "notify", "description"}
@@ -658,7 +676,7 @@ def cmd_exec(a):
     result = {"run": run, "trigger": trigger, "start": now().isoformat(), "status": "error", "summary": ""}
     try:
         task = read_task(tid)
-    except SystemExit:
+    except Failure:
         result.update(status="refused-changed", summary="task file missing or not valid")
         finish(tid, d, result, "")
         return 1
@@ -800,6 +818,18 @@ def run_agent(prompt, schema, max_turns=30, timeout=900):
     return so
 
 
+def scripts_text(task_text):
+    """Content of the scripts a task file lists that exist under TASKS/scripts, for the review."""
+    out = []
+    for name in re.findall(r"^\s+-\s+(scripts/[^\s]+)\s*$", task_text, re.M):
+        p = os.path.normpath(os.path.join(TASKS, name))
+        if p.startswith(SCRIPTS + os.sep) and os.path.isfile(p):
+            out.append(f"### {name}\n\n```\n{open(p, encoding='utf-8', errors='replace').read()[:20000]}\n```")
+        else:
+            out.append(f"### {name}\n\n(not yet saved: content not available)")
+    return "\n\n".join(out) or "(none)"
+
+
 def cmd_assist(a):
     """Draft (--goal) or review (--review) of a task by the agent, as JSON on standard output."""
     text = open(os.path.join(SHARE, "assist-prompt.md"), encoding="utf-8").read()
@@ -815,6 +845,12 @@ def cmd_assist(a):
             values["TASK"] = open(a.review, encoding="utf-8").read()
         except FileNotFoundError:
             die(f"file missing: {a.review}")
+        fields = [f.strip() for f in (a.fields or ",".join(FIELDS)).split(",") if f.strip()]
+        if not fields or set(fields) - set(FIELDS):
+            die(f"--fields: some of {', '.join(FIELDS)}")
+        values["REQUEST"] = (a.request or "").strip() or "(none: a full review)"
+        values["FIELDS"] = ", ".join(fields)
+        values["SCRIPTS_CONTENT"] = scripts_text(values["TASK"])
         body, schema = common + part["Review"], REVIEW_SCHEMA
     else:
         goal = a.goal if a.goal is not None else sys.stdin.read()
@@ -895,21 +931,33 @@ def main():
     p = sub.add_parser("validate", help="check a task file without registering it")
     p.add_argument("target", help="id (TASKS/<id>.md) or path of a <id>.md file")
     p.add_argument("--until")
-    p = sub.add_parser("assist", help="ask the agent for a draft or a review of a task (JSON output)")
+    p = sub.add_parser("assist", help="ask the agent for a draft, or a review with proposed changes, of a task (JSON output)")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--goal", help="what the task should do (default: standard input)")
     g.add_argument("--review", metavar="FILE", help="review a task file")
     p.add_argument("--context", help="choices already made by the operator, as text")
+    p.add_argument("--request", help="with --review: what the operator wants changed")
+    p.add_argument("--fields", help=f"with --review: the fields the agent may change, comma separated "
+                                    f"(default: all of {', '.join(FIELDS)})")
     p = sub.add_parser("exec", help=argparse.SUPPRESS)
     p.add_argument("id")
     a = ap.parse_args()
-    if os.geteuid() != 0 and a.cmd not in ("list", "history", "show", "validate") and not ENV("CLAUDE_TASK_TEST"):
-        die("root required")
-    rc = {"add": cmd_add, "list": cmd_list, "history": cmd_history, "show": cmd_show, "run": cmd_run,
+    try:
+        if os.geteuid() != 0 and a.cmd not in ("list", "history", "show", "validate") and not ENV("CLAUDE_TASK_TEST"):
+            die("root required")
+        rc = run_command(a)
+    except Failure as e:
+        print(f"claude-task: {e}", file=sys.stderr)
+        journal(f"ERROR: {e}")
+        sys.exit(e.code)
+    sys.exit(rc or 0)
+
+
+def run_command(a):
+    return {"add": cmd_add, "list": cmd_list, "history": cmd_history, "show": cmd_show, "run": cmd_run,
           "enable": lambda x: cmd_enable(x, True), "disable": lambda x: cmd_enable(x, False),
           "remove": cmd_remove, "check": cmd_check, "exec": cmd_exec, "validate": cmd_validate,
           "assist": cmd_assist}[a.cmd](a)
-    sys.exit(rc or 0)
 
 
 if __name__ == "__main__":

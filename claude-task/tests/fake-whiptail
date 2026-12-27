@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""fake-whiptail — stands in for whiptail in the tests of claude-task-new. Answers from the script
+$FAKE_WT (lines 'title substring|exit code|answer', answer with \\n for new lines), one line per
+dialog that waits for an answer; msgbox, infobox and textbox answer OK by themselves. Logs every
+dialog to $FAKE_DIR/whiptail.log. A title that does not match, or no answer left, ends the program
+under test (SIGTERM to its parent)."""
+import json, os, signal, sys
+
+args = sys.argv[1:]
+title = args[args.index("--title") + 1] if "--title" in args else ""
+kind = next((a for a in args if a in ("--menu", "--radiolist", "--checklist", "--inputbox", "--yesno",
+                                      "--msgbox", "--infobox", "--textbox")), "?")
+text = args[args.index(kind) + 1] if kind in args else ""
+log = os.path.join(os.environ["FAKE_DIR"], "whiptail.log")
+if kind == "--textbox":
+    text = open(text, encoding="utf-8").read()
+with open(log, "a", encoding="utf-8") as f:
+    f.write(json.dumps({"title": title, "kind": kind, "text": text}) + "\n")
+if kind in ("--msgbox", "--infobox", "--textbox"):
+    sys.exit(0)
+path = os.environ["FAKE_WT"]
+lines = open(path, encoding="utf-8").read().splitlines()
+if not lines:
+    with open(log, "a") as f:
+        f.write(json.dumps({"error": f"no answer left for {title!r}"}) + "\n")
+    os.kill(os.getppid(), signal.SIGTERM)
+    sys.exit(255)
+want, rc, answer = lines[0].split("|", 2)
+open(path, "w", encoding="utf-8").write("".join(x + "\n" for x in lines[1:]))
+if want not in title:
+    with open(log, "a") as f:
+        f.write(json.dumps({"error": f"expected {want!r}, got {title!r}"}) + "\n")
+    os.kill(os.getppid(), signal.SIGTERM)
+    sys.exit(255)
+sys.stderr.write(answer.replace("\\n", "\n"))
+sys.exit(int(rc))

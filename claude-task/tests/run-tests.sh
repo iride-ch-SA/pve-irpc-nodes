@@ -123,6 +123,11 @@ expect "assist: draft schema" 0 'instructions' 0 "$(grep -A1 -- '--json-schema' 
 out=$(FAKE_MODE=review "$ct" assist --review "$W/TASKS/weekly.md" 2>&1); rc=$?
 expect "assist: review verdict" 0 '"verdict": "improve"' "$rc" "$out"
 expect "assist: task in the review prompt" 0 'Check the disks of this host' 0 "$(cat "$t/fake/stdin")"
+out=$(FAKE_MODE=review "$ct" assist --review "$W/TASKS/weekly.md" --fields schedule,bogus 2>&1); rc=$?
+expect "assist: unknown field refused" 2 'fields' "$rc" "$out"
+out=$(FAKE_MODE=review "$ct" assist --review "$W/TASKS/weekly.md" --request "run it on Saturday" --fields schedule 2>&1); rc=$?
+expect "assist: review with changes" 0 '"changes"' "$rc" "$out"
+expect "assist: request and fields in the prompt" 0 'run it on Saturday.*Fields you may change: schedule\.' 0 "$(tr '\n' ' ' < "$t/fake/stdin")"
 out=$(FAKE_MODE=nostruct "$ct" assist --goal x 2>&1); rc=$?
 expect "assist: no structured answer" 1 'no structured answer' "$rc" "$out"
 (unset FAKE_LOGIN_END; out=$("$ct" assist --goal x 2>&1); rc=$?
@@ -159,13 +164,68 @@ expect "units removed" 0 '^none$' 0 "$(ls "$t/units" | grep weekly || echo none)
 run "list after removal" 0 'not registered: .*weekly' list
 run "exec of a removed task refused" 2 'not registered' exec weekly
 
-# Guided creation (claude-task-new) in a pseudo-terminal.
-out=$(python3 "$here/wizard-test.py" "$here" 2>&1); rc=$?
-expect "wizard: draft, script, review, written, registered" 0 "^end" "$rc" "end$out"
-expect "wizard: task file 0600" 0 '^600$' 0 "$(stat -c %a "$W/TASKS/disk-weekly.md" 2>&1)"
-expect "wizard: script 0700" 0 '^700$' 0 "$(stat -c %a "$W/TASKS/scripts/disks.sh" 2>&1)"
-expect "wizard: file content" 0 'scripts/disks.sh' 0 "$(cat "$W/TASKS/disk-weekly.md" 2>&1)"
-run "wizard: task registered" 0 'disk-weekly .* active' list
+# Form (claude-task-new) in a pseudo-terminal, with fake whiptail and the agent answering by schema.
+export CLAUDE_TASK_BIN="$ct" CLAUDE_TASK_WHIPTAIL="$here/fake-whiptail" FAKE_WT="$t/wt" EDITOR="sed -i '\$a EDITED LINE'"
+tui() { # tui name id answers...: runs the form with these answers; output in $out, code in $rc
+    local n=$1 id=$2; shift 2
+    printf '%s\n' "$@" > "$FAKE_WT"; : > "$t/fake/whiptail.log"
+    out=$(FAKE_MODE=auto python3 "$here/tui-test.py" "$here" "$id" 2>&1); rc=$?
+    local left; left=$(cat "$FAKE_WT")
+    if grep -q '"error"' "$t/fake/whiptail.log" || [ -n "$left" ]; then
+        rc=98; out="$out$(grep '"error"' "$t/fake/whiptail.log") left: $left"
+    fi
+}
+wtlog() { cat "$t/fake/whiptail.log"; }
+tui "form: draft" t1 'New task t1|0|draft' 'Draft by the agent|0|check the disks weekly' \
+    'Proposed changes|0|one' 'Change 1/4: Description|0|apply' 'Change 2/4: Instructions|0|diff' \
+    'Change 2/4: Instructions|0|apply' 'Change 3/4: Schedule|0|edit' 'Change 3/4: Schedule|0|Sat *-*-* 08:30' \
+    'Change 4/4: Max duration|0|skip' 'Script disks.sh|0|use' \
+    'claude-task-new: t1|0|review' 'Proposed changes|0|all' \
+    'claude-task-new: t1|0|until' 'Validity|0|d14' 'claude-task-new: t1|0|save' 'Save|0|' 'Register|0|'
+expect "form: draft, review, save, register" 0 'registered' "$rc" "$out"
+
+expect "form: diff shown" 0 '\+Compare with OKF' 0 "$(wtlog)"
+expect "form: review summary and question shown" 0 'Keep the backup window free' 0 "$(wtlog)"
+expect "form: invalid change not applied" 0 'Not applied, not valid.*Max duration' 0 "$(wtlog)"
+f=$(cat "$W/TASKS/t1.md")
+expect "form: schedule edited before applying" 0 'schedule: "Sat \*-\*-\* 08:30"' 0 "$f"
+expect "form: change of the review applied" 0 'Warning if reallocated sectors grow' 0 "$f"
+expect "form: notify from the review" 0 'notify: always' 0 "$f"
+expect "form: discarded change not applied" 0 'max_duration: 30min' 0 "$f"
+expect "form: validity 14 days" 0 'until: "20' 0 "$f"
+expect "form: script listed" 0 'scripts/disks.sh' 0 "$f"
+expect "form: task file 0600, script 0700" 0 '^600 700$' 0 "$(stat -c %a "$W/TASKS/t1.md") $(stat -c %a "$W/TASKS/scripts/disks.sh")"
+run "form: task registered" 0 't1 .* active' list
+run "form: saved file valid" 0 'valid: recurring, 2 run' validate t1
+
+tui "form: quit without saving" t1 'claude-task-new: t1|0|instructions' 'Instructions|0|edit' 'Instructions|1|' \
+    'claude-task-new: t1|0|schedule' 'Schedule|0|weekly' 'Weekly|0|Sat\nSun' 'Weekly|0|09:15' 'Schedule|0|' \
+    'claude-task-new: t1|1|' 'Quit|0|'
+expect "form: quit without saving" 3 'nothing saved' "$rc" "$out"
+expect "form: file unchanged" 0 'schedule: "Sat \*-\*-\* 08:30"' 0 "$(cat "$W/TASKS/t1.md")"
+
+tui "form: edit and save" t1 'claude-task-new: t1|0|instructions' 'Instructions|0|edit' 'Instructions|1|' \
+    'claude-task-new: t1|0|schedule' 'Schedule|0|weekly' 'Weekly|0|Sat\nSun' 'Weekly|0|09:15' 'Schedule|0|' \
+    'claude-task-new: t1|0|save' 'Save|0|' 'Register|1|'
+expect "form: edit and save" 0 'claude-task add t1' "$rc" "$out"
+expect "form: registered task warned" 0 'does not run until it is registered again' 0 "$(wtlog)"
+f=$(cat "$W/TASKS/t1.md")
+expect "form: weekly helper" 0 'schedule: "Sat,Sun \*-\*-\* 09:15"' 0 "$f"
+expect "form: instructions edited" 0 'EDITED LINE' 0 "$f"
+expect "form: old file in ARCHIVE" 0 '_TASKS_t1\.md' 0 "$(ls "$W/ARCHIVE" 2>&1)"
+
+tui "form: change asked for one field" t1 'claude-task-new: t1|0|instructions' 'Instructions|0|agent' \
+    'Ask the agent|0|add a threshold' 'Proposed changes|0|one' 'Change 1/1: Instructions|0|apply' \
+    'Instructions|1|' 'claude-task-new: t1|1|' 'Quit|0|'
+expect "form: change for one field" 3 'nothing saved' "$rc" "$out"
+expect "form: request and field passed to the agent" 0 'add a threshold.*Fields you may change: instructions\.' 0 "$(tr '\n' ' ' < "$t/fake/stdin")"
+expect "form: other fields not proposed" 0 '^0$' 0 "$(grep -c 'Change 1/3' "$t/fake/whiptail.log")"
+
+tui "form: incomplete task not saved" t2 'New task t2|0|empty' 'claude-task-new: t2|0|save' \
+    'claude-task-new: t2|0|description' 'Description|0|x' 'claude-task-new: t2|1|' 'Quit|0|'
+expect "form: incomplete task not saved" 3 'nothing saved' "$rc" "$out"
+expect "form: what is missing shown" 0 'instructions missing' 0 "$(wtlog)"
+expect "form: no file written" 0 '^none$' 0 "$(ls "$W/TASKS/t2.md" 2>/dev/null || echo none)"
 
 echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]

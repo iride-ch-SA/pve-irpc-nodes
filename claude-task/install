@@ -85,6 +85,6 @@ if [ -z "$S" ]; then
     [ "$enable_timer" -eq 0 ] || systemctl enable --now --quiet claude-task-check.timer
 fi
 log "claude-task $(tool_version) installed$(backup_where)"
-[ -n "$(registered_tasks)" ] || echo "First task: claude-task-new (guided), or write $(shown "$TASKS")/<id>.md and claude-task add <id>"
+[ -n "$(registered_tasks)" ] || echo "First task: claude-task-new (form), or write $(shown "$TASKS")/<id>.md and claude-task add <id>"
 grep -q '^CLAUDE_TASK_MAIL_TO=..*' "$DEFAULTS_DST" 2>/dev/null ||
     echo "Mail notifications: set CLAUDE_TASK_MAIL_TO in $(shown "$DEFAULTS_DST")"
