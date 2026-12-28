@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# mail-relay/uninstall — Postfix back to direct delivery: the managed parameters of main.cf get the
+# values they had before the first installation, the files of the tool are removed.
+# main.cf, the configuration and the rewriting tables are backed up; the password table is deleted
+# without a copy (no copies of a secret).
+# Called by pin: pin uninstall mail-relay [--dry-run] [--yes] [--diff]
+# Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=mail-relay/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+[ $# -eq 0 ] || { err "unknown option for mail-relay uninstall: $1"; exit 2; }
+require_root || exit 2
+command -v postconf >/dev/null 2>&1 || { err "Postfix not installed (postconf missing)"; exit 2; }
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# main.cf with the previous values: from PREV, or every managed parameter removed if PREV is missing.
+main_changed=0
+if [ -f "$MAIN_CF" ]; then
+    mkdir -p "$work/pf"
+    cp -p "$MAIN_CF" "$work/pf/main.cf"
+    [ ! -f "$PF_DIR/master.cf" ] || cp -p "$PF_DIR/master.cf" "$work/pf/master.cf"
+    set_args=() unset_args=()
+    installed=0
+    [ ! -e "$CONF" ] && [ ! -e "$SASL_FILE" ] || installed=1
+    if [ -f "$PREV" ]; then
+        while IFS= read -r l; do
+            case "$l" in
+                "#unset "*) unset_args+=("${l#\#unset }") ;;
+                *" ="*) v=${l#* =}; set_args+=("${l%% =*}=${v# }") ;;
+            esac
+        done < "$PREV"
+    elif [ "$installed" -eq 1 ]; then
+        for k in $MANAGED_KEYS; do unset_args+=("$k"); done
+    fi
+    [ ${#set_args[@]} -eq 0 ] || postconf -c "$work/pf" -e "${set_args[@]}"
+    # postconf writes "key = " for an empty value; Debian's main.cf has "key =".
+    sed -i -E 's/^([a-z_]+) = $/\1 =/' "$work/pf/main.cf"
+    [ ${#unset_args[@]} -eq 0 ] || postconf -c "$work/pf" -X "${unset_args[@]}"
+    cmp -s "$MAIN_CF" "$work/pf/main.cf" || main_changed=1
+fi
+
+files=""
+for f in "$CMD_DST" "$CONF" "$CANON_FILE" "$HEADER_FILE"; do
+    [ ! -e "$f" ] || files="$files $f"
+done
+sasl=0
+compgen -G "$SASL_FILE*" >/dev/null && sasl=1
+
+if [ -z "$files" ] && [ "$sasl" -eq 0 ] && [ "$main_changed" -eq 0 ] && [ ! -e "$PREV" ]; then
+    log "mail-relay not installed: no changes"
+    exit 0
+fi
+
+if [ "$main_changed" -eq 1 ]; then
+    item "update  Postfix $(shown "$MAIN_CF"): relay parameters back to their previous values"
+    show_diff "$MAIN_CF" "$work/pf/main.cf" || true
+fi
+for f in $files; do item "remove  $(shown "$f")"; done
+[ "$sasl" -eq 0 ] || item "remove  password $(shown "$SASL_FILE") and its indexed table (no backup)"
+if [ "$PIN_DRY_RUN" = "1" ]; then
+    echo "[dry-run] no changes made"
+    exit 0
+fi
+confirm "Proceed?" || { log "removal cancelled"; exit 3; }
+
+if [ "$main_changed" -eq 1 ]; then
+    backup_file "$MAIN_CF"
+    replace_file "$MAIN_CF" "$work/pf/main.cf"
+fi
+for f in $files; do
+    backup_file "$f"
+    rm -f "$f"
+    note "removed $f"
+done
+if [ "$sasl" -eq 1 ]; then
+    for f in "$SASL_FILE"*; do
+        shred -u "$f" 2>/dev/null || rm -f "$f"
+    done
+    note "removed the password table $SASL_FILE"
+fi
+rmdir "$RELAY_DIR" 2>/dev/null || true
+rm -f "$PREV"
+rmdir "$(dirname "$PREV")" 2>/dev/null || true
+if postfix_running; then
+    quietly postfix reload || { err "postfix reload failed: see journalctl -u postfix@-"; exit 1; }
+fi
+log "mail-relay removed: Postfix delivers directly again$(backup_where)"

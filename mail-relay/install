@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+# mail-relay/install — Postfix relays all host mail through an authenticated mailbox of a mail
+# provider: relayhost, SASL authentication over verified TLS, every sender rewritten to the mailbox.
+# Called by pin: pin install mail-relay [--dry-run] [--yes] [--diff]
+#     [--address <mailbox>] [--provider <name>] [--server <host>] [--port 587|465]
+#     [--from-name <text>] [--spf-include <domain>] [--password-file <file>] [--new-password]
+#     [--no-verify] [--test-to <address>]
+# The password is never an option (it would end up in the process list and in pin's state file):
+# it is asked on the terminal or read from --password-file.
+# Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=mail-relay/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+opt_address="" opt_provider="" opt_server="" opt_port="" opt_from="" opt_spf="" pw_file=""
+new_pw=0 verify=1 test_to=""
+need_value() { [ -n "${2:-}" ] || { err "$1 without a value"; exit 2; }; }
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --address) need_value "$@"; opt_address=$2; shift 2 ;;
+        --provider) need_value "$@"; opt_provider=$2; shift 2 ;;
+        --server) need_value "$@"; opt_server=$2; shift 2 ;;
+        --port) need_value "$@"; opt_port=$2; shift 2 ;;
+        --from-name) need_value "$@"; opt_from=$2; shift 2 ;;
+        --spf-include) need_value "$@"; opt_spf=$2; shift 2 ;;
+        --password-file) need_value "$@"; pw_file=$2; shift 2 ;;
+        --new-password) new_pw=1; shift ;;
+        --no-verify) verify=0; shift ;;
+        --test-to) need_value "$@"; test_to=$2; shift 2 ;;
+        *) err "unknown option for mail-relay install: $1"; exit 2 ;;
+    esac
+done
+
+work=$(mktemp -d)
+chmod 700 "$work"
+trap 'rm -rf "$work"' EXIT
+
+# ask prompt [default]: one line from the terminal.
+ask() {
+    local answer
+    [ -t 0 ] || { err "no terminal to ask '$1': give it as an option"; exit 2; }
+    printf '%s%s: ' "$1" "${2:+ [$2]}" >&2
+    read -r answer || exit 3
+    echo "${answer:-${2:-}}"
+}
+
+# 1. Preconditions.
+require_root || exit 2
+command -v postconf >/dev/null 2>&1 || { err "Postfix not installed (postconf missing)"; exit 2; }
+[ -f "$MAIN_CF" ] || { err "$(shown "$MAIN_CF") missing"; exit 2; }
+if [ -z "$S" ]; then
+    [ -f "$CA_FILE" ] || { err "$CA_FILE missing (Debian package ca-certificates)"; exit 2; }
+    pc -m | grep -qx regexp || { err "Postfix without regexp tables"; exit 2; }
+fi
+
+# 2. Configuration: options, then the installed configuration, then the provider profile.
+load_conf
+MAIL_RELAY_PROVIDER=${opt_provider:-${MAIL_RELAY_PROVIDER:-infomaniak}}
+profile="$PROVIDERS_DIR/$MAIL_RELAY_PROVIDER"
+PROVIDER_SERVER="" PROVIDER_PORT="" PROVIDER_SPF_INCLUDE=""
+if [ "$MAIL_RELAY_PROVIDER" != custom ]; then
+    [ -f "$profile" ] || { err "unknown provider: $MAIL_RELAY_PROVIDER (available: $(ls "$PROVIDERS_DIR" | tr '\n' ' ')custom)"; exit 2; }
+    # shellcheck source=mail-relay/providers/infomaniak
+    . "$profile"
+fi
+old_server=$MAIL_RELAY_SERVER old_port=$MAIL_RELAY_PORT old_address=$MAIL_RELAY_ADDRESS
+[ -z "$opt_provider" ] || MAIL_RELAY_SERVER="" MAIL_RELAY_PORT="" MAIL_RELAY_SPF_INCLUDE=""
+MAIL_RELAY_SERVER=${opt_server:-${MAIL_RELAY_SERVER:-$PROVIDER_SERVER}}
+MAIL_RELAY_PORT=${opt_port:-${MAIL_RELAY_PORT:-${PROVIDER_PORT:-587}}}
+MAIL_RELAY_SPF_INCLUDE=${opt_spf:-${MAIL_RELAY_SPF_INCLUDE:-$PROVIDER_SPF_INCLUDE}}
+[ -n "$MAIL_RELAY_SERVER" ] || { err "provider custom: give --server"; exit 2; }
+case "$MAIL_RELAY_PORT" in 587|465) ;; *) err "--port: 587 (STARTTLS) or 465 (implicit TLS)"; exit 2 ;; esac
+[[ $MAIL_RELAY_SERVER =~ ^[A-Za-z0-9.-]+$ ]] || { err "--server: not a host name: $MAIL_RELAY_SERVER"; exit 2; }
+
+MAIL_RELAY_ADDRESS=${opt_address:-$MAIL_RELAY_ADDRESS}
+if [ -z "$MAIL_RELAY_ADDRESS" ]; then
+    [ "$PIN_DRY_RUN" != 1 ] || { echo "[dry-run] the mailbox address would be asked: give --address to see the plan"; exit 0; }
+    MAIL_RELAY_ADDRESS=$(ask "Mailbox used to send (full address, also the SMTP user name)")
+fi
+valid_address "$MAIL_RELAY_ADDRESS" || { err "not a mailbox address: $MAIL_RELAY_ADDRESS"; exit 2; }
+
+host_name=$(hostname -f 2>/dev/null || hostname)
+MAIL_RELAY_FROM_NAME=${opt_from:-${MAIL_RELAY_FROM_NAME:-$host_name}}
+[[ $MAIL_RELAY_FROM_NAME =~ ^[A-Za-z0-9\ ._()-]+$ ]] || {
+    err "--from-name: letters, digits, space and . _ - ( ) only"; exit 2; }
+
+# 3. Password: needed on the first installation, when server, port or mailbox change, or with
+# --new-password. Never shown, never written outside the password table.
+need_pw=0
+if [ "$new_pw" -eq 1 ] || [ ! -f "$SASL_FILE" ] || [ "$(sasl_user)" != "$MAIL_RELAY_ADDRESS" ] ||
+   [ "$old_server" != "$MAIL_RELAY_SERVER" ] || [ "$old_port" != "$MAIL_RELAY_PORT" ] ||
+   [ "$old_address" != "$MAIL_RELAY_ADDRESS" ]; then
+    need_pw=1
+fi
+password=""
+if [ "$need_pw" -eq 1 ] && [ "$PIN_DRY_RUN" != 1 ]; then
+    if [ -n "$pw_file" ]; then
+        [ -r "$pw_file" ] || { err "--password-file: cannot read $pw_file"; exit 2; }
+        IFS= read -r password < "$pw_file" || true
+    else
+        [ -t 0 ] || { err "no terminal to ask the password: use --password-file"; exit 2; }
+        IFS= read -rs -p "Password of $MAIL_RELAY_ADDRESS: " password; echo >&2
+        IFS= read -rs -p "Again: " again; echo >&2
+        [ "$password" = "$again" ] || { err "the two passwords differ"; exit 2; }
+        unset again
+    fi
+    [ -n "$password" ] || { err "empty password"; exit 2; }
+    [[ $password != *$'\n'* ]] || { err "password with a line break"; exit 2; }
+fi
+
+# 4. Login check before anything changes: a wrong password or a blocked port is found now, not
+# when the first alarm mail is lost.
+if [ "$need_pw" -eq 1 ] && [ "$verify" -eq 1 ] && [ "$PIN_DRY_RUN" != 1 ] && [ -z "$S" ]; then
+    if command -v python3 >/dev/null 2>&1; then
+        printf 'Checking the login on %s:%s... ' "$MAIL_RELAY_SERVER" "$MAIL_RELAY_PORT"
+        if out=$(printf '%s' "$password" | python3 -I -c '
+import smtplib, ssl, sys
+host, port, user = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+pw = sys.stdin.read()
+ctx = ssl.create_default_context()
+try:
+    s = smtplib.SMTP_SSL(host, port, timeout=20, context=ctx) if port == 465 else smtplib.SMTP(host, port, timeout=20)
+    if port != 465:
+        s.starttls(context=ctx)
+    s.login(user, pw)
+    s.quit()
+except Exception as e:
+    print(f"{type(e).__name__}: {e}")
+    sys.exit(1)
+' "$MAIL_RELAY_SERVER" "$MAIL_RELAY_PORT" "$MAIL_RELAY_ADDRESS" 2>&1); then
+            echo "ok"
+        else
+            echo "failed"
+            err "login refused or server not reachable: $out"
+            err "nothing changed (--no-verify skips this check)"
+            exit 1
+        fi
+    else
+        warn "python3 missing: login not checked before the change (use 'mail-relay test' afterwards)"
+    fi
+fi
+
+# 5. Proposed files and main.cf.
+write_conf "$work/conf"
+write_canonical "$work/canonical"
+write_header_checks "$work/header"
+mkdir -p "$work/pf"
+cp -p "$MAIN_CF" "$work/pf/main.cf"
+[ ! -f "$PF_DIR/master.cf" ] || cp -p "$PF_DIR/master.cf" "$work/pf/master.cf"
+mapfile -t params < <(desired_params)
+postconf -c "$work/pf" -e "${params[@]}"
+if [ "$need_pw" -eq 1 ] && [ "$PIN_DRY_RUN" != 1 ]; then
+    (umask 077; printf '%s %s:%s\n' "$(sasl_key)" "$MAIL_RELAY_ADDRESS" "$password" > "$work/sasl")
+fi
+unset password
+
+changes=0 main_changed=0
+plan_file "$CMD_DST" "$CMD_SRC" "command $(shown "$CMD_DST")" || changes=$((changes + 1))
+plan_file "$CONF" "$work/conf" "configuration $(shown "$CONF")" || changes=$((changes + 1))
+plan_file "$CANON_FILE" "$work/canonical" "sender rewriting $(shown "$CANON_FILE")" || changes=$((changes + 1))
+plan_file "$HEADER_FILE" "$work/header" "From header $(shown "$HEADER_FILE")" || changes=$((changes + 1))
+if [ "$need_pw" -eq 1 ]; then
+    # No plan_file here: its diff would print the password.
+    if [ -f "$SASL_FILE" ]; then item "update  password $(shown "$SASL_FILE") (0600)"
+    else item "new     password $(shown "$SASL_FILE") (0600)"; fi
+    changes=$((changes + 1))
+fi
+plan_file "$MAIN_CF" "$work/pf/main.cf" "Postfix $(shown "$MAIN_CF"): relay through $MAIL_RELAY_SERVER:$MAIL_RELAY_PORT as $MAIL_RELAY_ADDRESS" ||
+    { changes=$((changes + 1)); main_changed=1; }
+
+if [ "$changes" -eq 0 ]; then
+    echo "mail-relay $(tool_version) already installed: no changes"
+else
+    if [ "$PIN_DRY_RUN" = "1" ]; then
+        [ "$need_pw" -eq 0 ] || echo "[dry-run] the password would be asked and the login checked"
+        echo "[dry-run] no changes made"
+        exit 0
+    fi
+    confirm "Proceed?" || { log "installation cancelled"; exit 3; }
+
+    # 6. Installation.
+    if [ ! -f "$PREV" ]; then
+        mkdir -p "$(dirname "$PREV")"
+        for k in $MANAGED_KEYS; do
+            line=$(pc -n "$k" 2>/dev/null || true)
+            if [ -n "$line" ]; then echo "$line"; else echo "#unset $k"; fi
+        done > "$PREV"
+        note "previous values of the managed parameters saved in $PREV"
+    fi
+    for f in "$CMD_DST" "$CONF" "$CANON_FILE" "$HEADER_FILE" "$MAIN_CF"; do
+        [ ! -e "$f" ] || backup_file "$f"
+    done
+    mkdir -p "$RELAY_DIR"
+    chmod 0755 "$RELAY_DIR"
+    install_file "$CMD_SRC" "$CMD_DST" 0755
+    install_file "$work/conf" "$CONF" 0644
+    install_file "$work/canonical" "$CANON_FILE" 0644
+    install_file "$work/header" "$HEADER_FILE" 0644
+    if [ "$need_pw" -eq 1 ]; then
+        # The old password is not backed up: no copies of a secret outside this file.
+        install_file "$work/sasl" "$SASL_FILE" 0600
+        postmap "$(db_type):$SASL_FILE"
+        chmod 0600 "$SASL_FILE".*
+        note "password table updated (key $(sasl_key), user $MAIL_RELAY_ADDRESS)"
+    fi
+    [ "$main_changed" -eq 0 ] || replace_file "$MAIN_CF" "$work/pf/main.cf"
+    if postfix_running; then
+        quietly postfix reload || { err "postfix reload failed: see journalctl -u postfix@-"; exit 1; }
+    elif [ -z "$S" ]; then
+        warn "Postfix is not running: the configuration applies when it starts"
+    fi
+    log "mail-relay $(tool_version) installed: relay $MAIL_RELAY_SERVER:$MAIL_RELAY_PORT, sender $MAIL_RELAY_ADDRESS$(backup_where)"
+fi
+
+# 7. What else the operator has to know: recipients of root's mail, DNS of the sender domain, test.
+MAIL_RELAY_CONF="$CONF" MAIL_RELAY_SYSROOT="$S" "$CMD_SRC" recipients || true
+if [ "$changes" -gt 0 ]; then
+    echo
+    MAIL_RELAY_CONF="$CONF" MAIL_RELAY_PROVIDERS="$PROVIDERS_DIR" "$CMD_SRC" dns || true
+fi
+if [ -n "$test_to" ]; then
+    echo
+    if [ -z "$S" ]; then
+        "$CMD_DST" test "$test_to" || exit 1
+    else
+        echo "[sandbox] test mail to $test_to not sent"
+    fi
+else
+    echo "Next: mail-relay test <address>"
+fi

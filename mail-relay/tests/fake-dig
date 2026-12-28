@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# fake-dig — answers "dig +short <TYPE> <name>" from files $FAKE_DNS/<TYPE>_<name>.
+f="$FAKE_DNS/${2}_${3}"
+[ ! -f "$f" ] || cat "$f"
+exit 0

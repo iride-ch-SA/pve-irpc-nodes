@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+# mail-relay — state, test and DNS advice for the Postfix relay set up by pin install mail-relay.
+#   mail-relay status                 configuration, Postfix parameters, queue, last deliveries
+#   mail-relay test <address> [-w N]  sends a test message and waits up to N seconds (60) for the result
+#   mail-relay dns [--domain D] [--dkim-selector S]
+#                                     checks SPF, DKIM and DMARC of the sender domain and prints the
+#                                     records to publish
+#   mail-relay recipients             where mail for root ends up (Proxmox VE / Backup Server user root@pam)
+# Never prints the password. Codes: 0 ok, 1 problem found or test failed, 2 usage or configuration.
+set -euo pipefail
+
+CONF=${MAIL_RELAY_CONF:-/etc/default/mail-relay}
+PROVIDERS=${MAIL_RELAY_PROVIDERS:-/opt/pve-irpc-nodes/mail-relay/providers}
+SYSROOT=${MAIL_RELAY_SYSROOT:-}
+DIG=${MAIL_RELAY_DIG:-dig}
+
+usage() {
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+die() {
+    echo "mail-relay: $*" >&2
+    exit 2
+}
+
+load_conf() {
+    MAIL_RELAY_PROVIDER="" MAIL_RELAY_SERVER="" MAIL_RELAY_PORT="" MAIL_RELAY_ADDRESS=""
+    MAIL_RELAY_FROM_NAME="" MAIL_RELAY_SPF_INCLUDE=""
+    [ -r "$CONF" ] || die "$CONF missing: install with 'pin install mail-relay'"
+    # shellcheck source=/dev/null
+    . "$CONF"
+}
+
+# --- status --------------------------------------------------------------------------------------
+cmd_status() {
+    local k q
+    load_conf
+    echo "provider   $MAIL_RELAY_PROVIDER"
+    echo "server     $MAIL_RELAY_SERVER:$MAIL_RELAY_PORT"
+    echo "sender     \"$MAIL_RELAY_FROM_NAME\" <$MAIL_RELAY_ADDRESS>"
+    for k in relayhost smtp_tls_security_level sender_canonical_maps smtp_header_checks; do
+        printf '%-10s %s\n' postfix "$(postconf "$k" 2>/dev/null || echo "$k: ?")"
+    done
+    if postfix status >/dev/null 2>&1; then echo "postfix    running"; else echo "postfix    NOT running"; fi
+    q=$(postqueue -p 2>/dev/null | tail -n 1)
+    case "$q" in
+        "Mail queue is empty"|"") echo "queue      empty" ;;
+        *) echo "queue      $q (postqueue -p for the list)" ;;
+    esac
+    echo "last deliveries through the relay:"
+    journalctl -q --no-pager -o short-iso -t postfix/smtp -n 5 2>/dev/null |
+        sed -E 's/^([^ ]+) [^ ]+ [^ ]+ [A-Za-z0-9]+: /  \1 /' | cut -c1-200 || true
+}
+
+# --- test ----------------------------------------------------------------------------------------
+cmd_test() {
+    local to="" wait=60 since id host qid line deadline
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -w) wait=${2:?}; shift 2 ;;
+            -*) die "unknown option: $1" ;;
+            *) to=$1; shift ;;
+        esac
+    done
+    [ -n "$to" ] || die "usage: mail-relay test <address> [-w seconds]"
+    load_conf
+    host=$(hostname -f 2>/dev/null || hostname)
+    id="mail-relay-test.$(date +%s).$$@$host"
+    since=$(date '+%Y-%m-%d %H:%M:%S')
+    {
+        printf 'To: %s\n' "$to"
+        printf 'Subject: mail-relay test from %s\n' "$host"
+        printf 'Message-ID: <%s>\n' "$id"
+        printf 'Date: %s\n' "$(LC_ALL=C date -R)"
+        printf 'Content-Type: text/plain; charset=UTF-8\n\n'
+        printf 'Test message sent by "mail-relay test" on %s at %s,\n' "$host" "$(date -Is)"
+        printf 'through %s:%s as %s.\n' "$MAIL_RELAY_SERVER" "$MAIL_RELAY_PORT" "$MAIL_RELAY_ADDRESS"
+    } | /usr/sbin/sendmail -t -i || { echo "sendmail failed"; return 1; }
+    echo "sent to the local queue; waiting up to ${wait}s for the delivery result..."
+    deadline=$((SECONDS + wait)) qid=""
+    while [ "$SECONDS" -lt "$deadline" ]; do
+        sleep 2
+        if [ -z "$qid" ]; then
+            qid=$(journalctl -q --no-pager -o cat --since "$since" -t postfix/cleanup 2>/dev/null |
+                  awk -v id="message-id=<$id>" 'index($0, id) { sub(/:.*/, "", $1); print $1; exit }')
+            [ -n "$qid" ] || continue
+        fi
+        line=$(journalctl -q --no-pager -o cat --since "$since" -t postfix/smtp -t postfix/local \
+                   -t postfix/bounce -t postfix/error 2>/dev/null | grep -F "$qid: to=" | tail -n 1 || true)
+        case "$line" in
+            *status=sent*) echo "delivered: ${line#*: }"; return 0 ;;
+            *status=bounced*) echo "REFUSED: ${line#*: }"; return 1 ;;
+            *status=deferred*) echo "DEFERRED (Postfix retries): ${line#*: }"; return 1 ;;
+        esac
+    done
+    echo "no result within ${wait}s${qid:+ (queue id $qid)}: see journalctl -t postfix/smtp and postqueue -p"
+    return 1
+}
+
+# --- dns -----------------------------------------------------------------------------------------
+txt() {
+    # TXT records of a name, one per line, with the quoted strings joined.
+    "$DIG" +short TXT "$1" 2>/dev/null | sed -e 's/" "//g' -e 's/^"//' -e 's/"$//'
+}
+
+cmd_dns() {
+    local domain="" selector="" spf n proposal dmarc key rc=0 notes=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --domain) domain=${2:?}; shift 2 ;;
+            --dkim-selector) selector=${2:?}; shift 2 ;;
+            *) die "unknown option: $1" ;;
+        esac
+    done
+    load_conf
+    domain=${domain:-${MAIL_RELAY_ADDRESS#*@}}
+    local inc=$MAIL_RELAY_SPF_INCLUDE
+    echo "DNS of the sender domain $domain"
+    echo "(mail leaves through $MAIL_RELAY_SERVER: the address of this host needs no DNS record)"
+    if ! command -v "$DIG" >/dev/null 2>&1; then
+        echo "dig not available (Debian package bind9-dnsutils): check by hand"
+        echo "  SPF   TXT $domain must contain include:${inc:-<provider>} in one single v=spf1 record"
+        echo "  DKIM  enable signing for $domain at the provider and publish the record it gives"
+        echo "  DMARC TXT _dmarc.$domain, for example: v=DMARC1; p=none; rua=mailto:<report address>"
+        return 0
+    fi
+
+    # SPF
+    spf=$(txt "$domain" | grep -i '^v=spf1' || true)
+    n=$(printf '%s' "$spf" | grep -c . || true)
+    if [ "$n" -eq 0 ]; then
+        echo "SPF    MISSING. Publish:  $domain TXT \"v=spf1 include:$inc -all\""
+        echo "       (-all: only the provider sends for $domain; add the other senders of the domain, if any)"
+        rc=1
+    elif [ "$n" -gt 1 ]; then
+        echo "SPF    ERROR: $n v=spf1 records (receivers treat this as an error). Merge them into one:"
+        printf '%s\n' "$spf" | sed 's/^/         /'
+        rc=1
+    elif [ -z "$inc" ] || printf '%s' "$spf" | grep -qiE "(^| )[+]?include:$inc( |$)"; then
+        echo "SPF    ok: $spf"
+    else
+        proposal=$(printf '%s' "$spf" | awk -v inc="include:$inc" '{
+            for (i = 1; i <= NF; i++) if ($i ~ /^[-~?+]?all$/ || $i ~ /^redirect=/) { $i = inc " " $i; done = 1; break }
+            if (!done) $0 = $0 " " inc; print }')
+        echo "SPF    the provider is MISSING from: $spf"
+        echo "       Replace it with:      $domain TXT \"$proposal\""
+        rc=1
+    fi
+    if [ "$n" -eq 1 ]; then
+        key=$(printf '%s' "$spf" | awk '{ for (i = 2; i <= NF; i++) { t = tolower($i); sub(/^[-+~?]/, "", t)
+              if (t ~ /^(include:|exists:|redirect=|ptr)/ || t ~ /^(a|mx)([:\/]|$)/) n++ } } END { print n + 0 }')
+        [ "$key" -le 8 ] || echo "       note: $key terms that need DNS lookups; SPF allows at most 10 lookups in total"
+    fi
+
+    # DKIM
+    if [ -n "$selector" ]; then
+        if txt "$selector._domainkey.$domain" | grep -qi 'p='; then
+            echo "DKIM   ok: key published at $selector._domainkey.$domain"
+        else
+            echo "DKIM   MISSING: no key at $selector._domainkey.$domain"
+            rc=1
+        fi
+    else
+        echo "DKIM   not checked: the selector is set by the provider (give --dkim-selector to check it)"
+    fi
+
+    # DMARC
+    dmarc=$(txt "_dmarc.$domain" | grep -i '^v=DMARC1' || true)
+    if [ -z "$dmarc" ]; then
+        echo "DMARC  MISSING. Suggested start: _dmarc.$domain TXT \"v=DMARC1; p=none; rua=mailto:<report address>\""
+        echo "       then p=quarantine or p=reject once the reports show only legitimate senders"
+        rc=1
+    else
+        echo "DMARC  ok: $dmarc"
+    fi
+
+    # MX: informative, replies and bounces to the mailbox go there.
+    echo "MX     $("$DIG" +short MX "$domain" 2>/dev/null | sort -n | paste -sd',' - || true)"
+
+    if [ -n "$MAIL_RELAY_PROVIDER" ] && [ -r "$PROVIDERS/$MAIL_RELAY_PROVIDER" ]; then
+        # shellcheck source=/dev/null
+        notes=$(PROVIDER_NOTES=""; . "$PROVIDERS/$MAIL_RELAY_PROVIDER"; echo "$PROVIDER_NOTES")
+        [ -z "$notes" ] || { echo; echo "$notes" | fold -s -w 100; }
+    fi
+    return "$rc"
+}
+
+# --- recipients ----------------------------------------------------------------------------------
+cmd_recipients() {
+    local f e found=0
+    f="$SYSROOT/etc/pve/user.cfg"
+    if [ -r "$f" ]; then
+        found=1
+        e=$(awk -F: '$1 == "user" && $2 == "root@pam" { print $7; exit }' "$f")
+        if [ -n "$e" ]; then echo "mail for root (Proxmox VE, user root@pam): $e"
+        else echo "mail for root (Proxmox VE): NO address for root@pam, set one with: pveum user modify root@pam --email <address>"; fi
+    fi
+    f="$SYSROOT/etc/proxmox-backup/user.cfg"
+    if [ -r "$f" ]; then
+        found=1
+        e=$(awk '/^user: *root@pam/ { u = 1; next } /^[a-z]+:/ { u = 0 } u && $1 == "email" { print $2; exit }' "$f")
+        if [ -n "$e" ]; then echo "mail for root (Backup Server, user root@pam): $e"
+        else echo "mail for root (Backup Server): NO address for root@pam, set one with: proxmox-backup-manager user update root@pam --email <address>"; fi
+    fi
+    [ "$found" -eq 1 ] || echo "mail for root: no Proxmox user configuration found; see /etc/aliases and /root/.forward"
+}
+
+case "${1:-}" in
+    status) shift; cmd_status "$@" ;;
+    test) shift; cmd_test "$@" ;;
+    dns) shift; cmd_dns "$@" ;;
+    recipients) shift; cmd_recipients "$@" ;;
+    -h|--help|help) usage ;;
+    *) usage >&2; exit 2 ;;
+esac

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# mail-relay/check — state of the mail-relay installation.
+# Codes: 0 installed and consistent, 1 not installed, 2 installed but diverging.
+# The password is checked for presence and mode only, never read.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=mail-relay/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+present=0 diverging=0
+line() { printf '%-8s %s\n' "$1" "$2"; }
+
+if [ ! -f "$CONF" ]; then
+    [ -e "$CMD_DST" ] || [ -e "$SASL_FILE" ] || exit 1
+    line missing "configuration $CONF"
+    exit 2
+fi
+present=1
+load_conf
+line ok "configuration $CONF: $MAIL_RELAY_SERVER:$MAIL_RELAY_PORT as $MAIL_RELAY_ADDRESS"
+
+if [ ! -e "$CMD_DST" ]; then line missing "command $CMD_DST"; diverging=1
+elif ! cmp -s "$CMD_DST" "$CMD_SRC"; then line differs "command $CMD_DST (content differs from the repository)"; diverging=1
+else line ok "command $CMD_DST"; fi
+
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+write_canonical "$work/canonical"
+write_header_checks "$work/header"
+for pair in "$CANON_FILE:$work/canonical" "$HEADER_FILE:$work/header"; do
+    f=${pair%%:*} want=${pair#*:}
+    if [ ! -f "$f" ]; then line missing "$f"; diverging=1
+    elif ! cmp -s "$f" "$want"; then line differs "$f (does not match $CONF)"; diverging=1
+    else line ok "$f"; fi
+done
+
+if [ ! -f "$SASL_FILE" ]; then line missing "password $SASL_FILE"; diverging=1
+elif [ "$(file_mode "$SASL_FILE")" != 0600 ]; then line differs "password $SASL_FILE: mode $(file_mode "$SASL_FILE"), expected 0600"; diverging=1
+elif [ "$(sasl_user)" != "$MAIL_RELAY_ADDRESS" ]; then line differs "password $SASL_FILE: no entry for $(sasl_key) as $MAIL_RELAY_ADDRESS"; diverging=1
+elif [ ! -f "$(db_file)" ]; then line missing "indexed table $(db_file) (postmap)"; diverging=1
+elif [ "$SASL_FILE" -nt "$(db_file)" ]; then line differs "$SASL_FILE newer than its indexed table: run postmap"; diverging=1
+else line ok "password $SASL_FILE (0600)"; fi
+
+bad=""
+while IFS= read -r kv; do
+    k=${kv%%=*} v=${kv#*=}
+    [ "$(pc -h "$k" 2>/dev/null || true)" = "$v" ] || bad="$bad $k"
+done < <(desired_params)
+if [ -n "$bad" ]; then line differs "$MAIN_CF:$bad"; diverging=1
+else line ok "$MAIN_CF: relay parameters"; fi
+
+if [ -z "$S" ]; then
+    if postfix_running; then line info "postfix running"; else line differs "postfix not running"; diverging=1; fi
+fi
+
+[ "$present" -eq 1 ] || exit 1
+[ "$diverging" -eq 0 ] || exit 2
+exit 0

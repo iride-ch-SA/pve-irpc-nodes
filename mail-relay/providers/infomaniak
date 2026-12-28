@@ -1,0 +1,14 @@
+# providers/infomaniak — mail provider profile for mail-relay. Read with source.
+# Source: Infomaniak support FAQ 468 (ports and protocols), 2199 (SPF), 576 (sender must match the
+# authenticated address), 2692 (Global Security: SPF, DKIM, DMARC).
+PROVIDER_LABEL="Infomaniak Mail Service"
+PROVIDER_SERVER="mail.infomaniak.com"
+PROVIDER_PORT="587"
+PROVIDER_SPF_INCLUDE="spf.infomaniak.ch"
+PROVIDER_NOTES="The mailbox must exist in the Infomaniak Manager; the SMTP user name is the full address. \
+The sender must be the authenticated address, otherwise the server answers 550 5.7.1 'Sender mismatch': \
+mail-relay rewrites every sender to it. Infomaniak asks for a password generated for the address (device password): with one per host, \
+if the Manager allows it, a host can be revoked without touching the others. \
+DKIM: in the Manager, Mail Service > Global Security > DKIM; with the DNS zone at Infomaniak the key is \
+published there, with an external DNS zone the record shown there must be added to that zone. \
+For .ch and .li domains whose zone is at Infomaniak, Infomaniak may apply SPF -all and a DMARC policy itself."
