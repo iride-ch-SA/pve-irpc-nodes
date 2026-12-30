@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # claude-remote/install — installs the claude-remote command, its man page, the optional
-# /etc/default/claude-remote and the state banner in /root/.bashrc.
+# /etc/default/claude-remote and a block in /root/.bashrc: ~/.local/bin in the PATH and the state banner.
 # Called by pin: pin install claude-remote [--dry-run] [--yes] [--no-banner]
 #                                          [--workdir <dir>] [--claude-bin <path>]
 #                                          [--claude-channel stable|latest|<version>]
@@ -69,19 +69,14 @@ else
     [ ! -e "$DEFAULTS" ] || note "$DEFAULTS exists and is kept (no --workdir or --claude-bin given)"
 fi
 
-if [ "$banner" -eq 1 ]; then
-    bashrc_with_block "$work/bashrc"
-else
-    bashrc_without_block "$work/bashrc"
-fi
-if [ -f "$BASHRC" ] || [ "$banner" -eq 1 ]; then
-    if ! show_diff "$BASHRC" "$work/bashrc" >/dev/null; then
-        if [ "$banner" -eq 0 ]; then item "remove  state banner from $(shown "$BASHRC")"
-        elif bashrc_has_block; then item "update  state banner in $(shown "$BASHRC")"
-        else item "new     state banner in $(shown "$BASHRC")"; fi
-        show_diff "$BASHRC" "$work/bashrc" || true
-        changes=$((changes + 1))
-    fi
+# The block always puts ~/.local/bin in the PATH; the state banner only without --no-banner.
+bashrc_with_block "$work/bashrc" "$banner"
+block_label="PATH for Claude Code$([ "$banner" -eq 0 ] || echo ", state banner")"
+if ! show_diff "$BASHRC" "$work/bashrc" >/dev/null; then
+    if bashrc_has_block; then item "update  block in $(shown "$BASHRC") ($block_label)"
+    else item "new     block in $(shown "$BASHRC") ($block_label)"; fi
+    show_diff "$BASHRC" "$work/bashrc" || true
+    changes=$((changes + 1))
 fi
 
 link_target=${claude_bin:-$(configured_bin)}
@@ -113,7 +108,7 @@ install_file "$MAN_SRC" "$MAN_DST" 0644
 [ "$want_defaults" -eq 0 ] || install_file "$work/defaults" "$DEFAULTS" 0644
 if [ -f "$BASHRC" ]; then
     cmp -s "$BASHRC" "$work/bashrc" || replace_file "$BASHRC" "$work/bashrc"
-elif [ "$banner" -eq 1 ]; then
+else
     install_file "$work/bashrc" "$BASHRC" 0644
 fi
 if [ "$link_action" = create ]; then

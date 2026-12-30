@@ -45,13 +45,18 @@ bashrc_without_block() {
     ' "$BASHRC" > "$out"
 }
 
-# bashrc_with_block out: /root/.bashrc with the current block appended once, into out.
+# bashrc_with_block out [banner]: /root/.bashrc with the current block appended once, into out.
+# banner 1 (default): PATH and state banner; 0: PATH only.
 bashrc_with_block() {
-    local out=$1
+    local out=$1 banner=${2:-1}
     bashrc_without_block "$out"
     [ ! -s "$out" ] || [ -z "$(tail -c1 "$out")" ] || echo >> "$out"
     [ ! -s "$out" ] || echo >> "$out"
-    cat "$BLOCK_SRC" >> "$out"
+    if [ "$banner" -eq 1 ]; then
+        cat "$BLOCK_SRC" >> "$out"
+    else
+        sed '/^# -- state banner/,/^fi$/d' "$BLOCK_SRC" >> "$out"
+    fi
 }
 
 # unit_active: 0 if the transient unit is running (always 1 in a sandbox).

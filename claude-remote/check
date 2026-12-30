@@ -33,20 +33,20 @@ file_line() {
 file_line script "$SCRIPT_DST" "$SCRIPT_SRC" 0755
 file_line man "$MAN_DST" "$MAN_SRC" 0644
 
+banner=1
+state_option --no-banner && banner=0
 if bashrc_has_block; then
     present=1
     work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-    bashrc_with_block "$work/bashrc"
+    bashrc_with_block "$work/bashrc" "$banner"
     if cmp -s "$BASHRC" "$work/bashrc"; then
-        echo "ok       banner in $BASHRC"
+        echo "ok       block in $BASHRC (PATH$([ "$banner" -eq 0 ] || echo ", banner"))"
     else
-        echo "differs  banner in $BASHRC (block differs from the repository or is not the last one)"
+        echo "differs  block in $BASHRC (differs from the repository or is not the last one)"
         diverging=1
     fi
-elif state_option --no-banner; then
-    echo "ok       banner not installed (--no-banner)"
 else
-    echo "missing  banner in $BASHRC"
+    echo "missing  block in $BASHRC (PATH for Claude Code$([ "$banner" -eq 0 ] || echo ", banner"))"
     diverging=1
 fi
 

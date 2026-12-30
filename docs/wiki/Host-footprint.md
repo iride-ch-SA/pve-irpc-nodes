@@ -16,7 +16,7 @@ Commands are installed in `/usr/local/sbin` with mode `0755`.
 | Tool | Files |
 |---|---|
 | `claude-env` | `/root/claude` with `OKF`, `INBOX`, `OUTBOX`, `ARCHIVE` (`0700`); `CLAUDE.md` and `INBOX/00-avvio.md` or `INBOX/00-start.md` (`0600`) |
-| `claude-remote` | `claude-remote`; `/usr/local/share/man/man8/claude-remote.8`; symlink `/usr/local/bin/claude`; block in `/root/.bashrc`; optional `/etc/default/claude-remote` |
+| `claude-remote` | `claude-remote`; `/usr/local/share/man/man8/claude-remote.8`; symlink `/usr/local/bin/claude`; block in `/root/.bashrc` (`~/.local/bin` in the `PATH`, state banner); optional `/etc/default/claude-remote` |
 | `claude-task` | `claude-task`, `claude-task-new`; `/usr/local/share/claude-task/`; `/etc/default/claude-task`; `/root/claude/TASKS` and `/var/lib/claude-task` (`0700`) |
 | `glow` | Debian package `glow` |
 | `mail-relay` | `mail-relay`; `/etc/default/mail-relay`; `/etc/postfix/mail-relay/`, with the password in `sasl_passwd` (`0600`); parameters in `/etc/postfix/main.cf`, with the initial values in `/var/lib/pve-irpc-nodes/mail-relay/previous-main.cf` |

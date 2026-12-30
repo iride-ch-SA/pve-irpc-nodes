@@ -32,6 +32,10 @@ unit_active() {
 # first_steps: what the operator does once, before Remote Control works on this host.
 first_steps() {
     echo "First start, once, from the web shell or SSH:"
+    case ":$PATH:" in
+        *":$HOME/.local/bin:"*) ;;
+        *) echo "  (this shell predates the installation: run '. ~/.bashrc' or open a new shell first)" ;;
+    esac
     printf '  %-40s %s\n' \
         "1. claude-remote login" "sign in (link + code from claude.ai)" \
         "2. cd $CLAUDE_REMOTE_WORKDIR && claude" "accept the folder trust prompt, then /exit" \

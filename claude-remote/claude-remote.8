@@ -1,5 +1,5 @@
 .\" claude-remote(8) — pve-irpc-nodes, tool claude-remote
-.TH CLAUDE-REMOTE 8 "2026-12-31" "pve-irpc-nodes" "Proxmox host administration"
+.TH CLAUDE-REMOTE 8 "2027-01-01" "pve-irpc-nodes" "Proxmox host administration"
 .SH NAME
 claude-remote \- persistent Claude Code Remote Control on a Proxmox VE or Proxmox Backup Server host
 .SH SYNOPSIS
@@ -149,6 +149,15 @@ If installed with the banner, every interactive root shell shows one line
 with the state of claude-remote, and a second line with the login state when it
 is a warning or critical
 .RI ( /root/.bashrc ).
+.IP \(bu 2
+The same block of
+.I /root/.bashrc
+adds
+.I ~/.local/bin
+to the PATH when missing (also with \-\-no\-banner), as the native installer of
+Claude Code asks. A shell opened before the installation gets it with
+.B ". ~/.bashrc"
+or by opening a new shell.
 .SH CONFIGURATION
 .I /etc/default/claude-remote
 (optional, read with

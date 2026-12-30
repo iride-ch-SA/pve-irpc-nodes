@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # claude-remote/uninstall — removes the command, the man page, /etc/default/claude-remote and the
-# banner block from /root/.bashrc, with backup. Refuses while claude-remote is running.
+# claude-remote block (PATH, banner) from /root/.bashrc, with backup. Refuses while claude-remote is running.
 # Called by pin: pin uninstall claude-remote [--dry-run] [--yes]
 # Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
 set -euo pipefail
@@ -39,7 +39,7 @@ trap 'rm -rf "$work"' EXIT
 [ "$link" -eq 0 ] || item "remove  link $(shown "$LINK_DST")"
 for f in $present; do item "remove  $(shown "$f")"; done
 if [ "$block" -eq 1 ]; then
-    item "remove  state banner from $(shown "$BASHRC")"
+    item "remove  block from $(shown "$BASHRC") (PATH for Claude Code, banner)"
     bashrc_without_block "$work/bashrc"
     show_diff "$BASHRC" "$work/bashrc" || true
 fi

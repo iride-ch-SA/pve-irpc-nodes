@@ -130,7 +130,7 @@ renewal, an abandoned login leaves the credentials unchanged.
 |---|---|---|
 | `/usr/local/sbin/claude-remote` | 0755 | the command (`claude-remote/claude-remote`) |
 | `/usr/local/share/man/man8/claude-remote.8` | 0644 | man page |
-| `/root/.bashrc` | unchanged | block between `# >>> claude-remote` and `# <<< claude-remote <<<`, appended at the end; printed only in interactive shells. Omitted with `--no-banner` |
+| `/root/.bashrc` | unchanged | block between `# >>> claude-remote` and `# <<< claude-remote <<<`, appended at the end: `~/.local/bin` added to the `PATH` when missing (the native installer of Claude Code asks for it and warns at every start otherwise), then the state banner, printed only in interactive shells. With `--no-banner` the block holds the `PATH` line only |
 | `/usr/local/bin/claude` | symlink | to the Claude Code executable (default `/root/.local/bin/claude`), so that `claude` works in root's shells: the native installer does not add `~/.local/bin` to the `PATH`. Created only if the path is free; an existing file or a link elsewhere is left alone and reported. Removed by `uninstall` only if it is still this link |
 | `/etc/default/claude-remote` | 0644 | only with `--workdir` or `--claude-bin`: `CLAUDE_REMOTE_WORKDIR`, `CLAUDE_REMOTE_BIN` (`CLAUDE_REMOTE_DETACH_KEY`, `CLAUDE_REMOTE_LOGIN_WARN_DAYS`, `CLAUDE_REMOTE_LOGIN_CRIT_DAYS` can be added by hand) |
 
@@ -145,13 +145,14 @@ pin status claude-remote
 Options: `--no-banner`, `--workdir <dir>` (default `/root/claude`), `--claude-bin <path>`,
 `--claude-channel latest|stable|<version>` (only used if Claude Code is installed by `pin`), and the pin
 option `--update-lists`.
-An existing banner block is replaced in place by the current one. Installing or updating while
+An existing block is replaced in place by the current one. Installing or updating while
 claude-remote is running does not affect the running instance. `pin install` asks for a
 `claude-remote restart`, which ends the sessions, only if the way the unit is started or the
 configuration changed; the other commands are new at once.
 
 Manual installation: copy `claude-remote` (0755) and `claude-remote.8` (0644) to the paths above, run
-`mandb -q`, and append `bashrc-block` to `/root/.bashrc` if the banner is wanted.
+`mandb -q`, and append `bashrc-block` to `/root/.bashrc` (without the banner: only its first three lines
+and the closing line).
 
 ## Tests
 
@@ -232,6 +233,18 @@ one in background and one of a subagent listed once each, with description and d
 gone from the list at its end. `tests/activity-tests.sh` (34 cases, with invented transcripts) and
 `tests/login-tests.sh` (18 cases) passed in a container.
 
+Facts, 2026-12-30, version 0.7.1. Reported by the operator on a new Proxmox VE node: after
+`pin install claude-remote`, `claude` typed in the shell gave "command not found", so the first steps
+could not be followed as written; the operator added `~/.local/bin` to the `PATH` in `~/.bashrc`, as
+advised by the Claude Code installer. Why the `/usr/local/bin/claude` link of 0.5.0 did not make
+`claude` found on that node is not known yet (no data from the node). Changes: the `.bashrc` block adds
+`~/.local/bin` to the `PATH` when missing, also with `--no-banner`; `first-steps` asks to run
+`. ~/.bashrc` or open a new shell when the current shell does not have it yet. Sandbox: new install,
+update of a 0.6.0 block (diff limited to the new lines), `--no-banner` (block with the `PATH` line
+only, status consistent), repeated install without changes, `.bashrc` sourced twice without
+duplicating the entry, `uninstall` with `.bashrc` restored byte for byte; `tests/login-tests.sh` 18
+cases passed.
+
 Not yet tested: `activity` on a node with a session waiting for permission and with a command moved to
 the background by its timeout (simulated only); the refusal of `start` (not testable on the test node while its own claude-remote is
 running); a real renewal through `claude-remote login`; installation on a Proxmox Backup Server host; the real download and run of the Claude
@@ -250,7 +263,7 @@ Test procedure on a node:
 
 `claude-remote stop` (from the web shell, not from a session running inside it), then
 `pin uninstall claude-remote`: removes the command, the man page, `/etc/default/claude-remote` and the
-banner block, with backup in `/var/backups/pve-irpc-nodes/`. `uninstall` refuses while the unit is
+`.bashrc` block, with backup in `/var/backups/pve-irpc-nodes/`. `uninstall` refuses while the unit is
 running.
 
 ## Known limits

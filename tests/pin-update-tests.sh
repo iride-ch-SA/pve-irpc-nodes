@@ -57,7 +57,7 @@ expect "--no-tools: tool unchanged" 0 '^0\.' 0 "$(version claude-task)"
 pin update --yes
 expect "clone already updated: tools updated" 0 'claude-task 9\.0\.0 installed' "$rc" "$out"
 expect "versions recorded" 0 '^9\.0\.0 9\.0\.0$' 0 "$(version claude-task) $(version claude-remote)"
-expect "--no-banner given again" 0 '^0$' 0 "$(grep -c 'claude-remote' "$PIN_SYSROOT/root/.bashrc" 2>/dev/null || true)"
+expect "--no-banner given again" 0 '^0 1$' 0 "$(grep -c 'is-active --quiet claude-remote' "$PIN_SYSROOT/root/.bashrc" 2>/dev/null) $(grep -c 'local/bin:' "$PIN_SYSROOT/root/.bashrc" 2>/dev/null)"
 expect "--no-banner recorded again" 0 'options=--no-banner$' 0 "$(cat "$STATE/claude-remote")"
 pin status claude-remote
 expect "status after the update" 0 'installed' "$rc" "$out"

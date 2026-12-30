@@ -6,7 +6,7 @@ Tools without an entry have no options and no configuration file.
 | Tool | Option | Default | Allowed values | Effect |
 |---|---|---|---|---|
 | `claude-env` | `--lang` | language already installed, otherwise `it` | `it`, `en` | language of `CLAUDE.md` and of the first task |
-| `claude-remote` | `--no-banner` | banner on | | leaves `/root/.bashrc` without the state banner |
+| `claude-remote` | `--no-banner` | banner on | | leaves `/root/.bashrc` without the state banner; the block keeps the line that adds `~/.local/bin` to the `PATH` |
 | `claude-remote` | `--workdir` | `/root/claude` | folder | `CLAUDE_REMOTE_WORKDIR` |
 | `claude-remote` | `--claude-bin` | `/root/.local/bin/claude` | path | `CLAUDE_REMOTE_BIN` |
 | `claude-remote` | `--claude-channel` | `stable` | `stable`, `latest`, version | Claude Code version installed as a dependency |
