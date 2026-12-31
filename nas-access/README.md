@@ -54,8 +54,10 @@ from="<IP of the host>",restrict ssh-ed25519 AAAA... nas-access@<hostname>
    chmod 600 /root/.ssh/authorized_keys
    ```
 
-Inference, probability about 85%, not tested on a real NAS: DSM 7 accepts root logins with a key without
-changes to `sshd_config`. If `unlock` answers `no access`, this is the first thing to check.
+Fact, DSM 7.4.1, 2026-12-31: root logins with a key are accepted without changes to `sshd_config`
+(`PermitRootLogin without-password`). Inference, probability about 85%: the same on the other DSM 7
+versions. If `unlock` answers `no access`, check it on the NAS, as root:
+`$(which sshd) -T | grep -i permitrootlogin`.
 
 ## Usage
 
@@ -110,7 +112,9 @@ Files: `/etc/nas-access/` (`config`, `key`, `key.pub`, `known_hosts`), written b
 
 `tests/run-tests.sh` uses the real `systemd`, `ssh-agent` and a local `sshd`, on a disposable machine only.
 Fact, 2026-12-31, container with Ubuntu 24.04 (systemd 255, OpenSSH 9.6): 34 of 34 with `sshd` 9.6 and with
-`sshd` 8.2; `pin` cycle in the sandbox. Not yet tested on a Proxmox host or with a real NAS.
+`sshd` 8.2; `pin` cycle in the sandbox.
+Fact, 2026-12-31, Proxmox VE 9 node and Synology NAS with DSM 7.4.1: `setup`, `unlock`, `run id` as root,
+`lock`. Not yet tested there: the end of the window by itself, use by the agent, Proxmox Backup Server.
 
 ## Removal
 
