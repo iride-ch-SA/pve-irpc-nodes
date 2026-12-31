@@ -194,10 +194,12 @@ to 16; dry-run, repeated install (1 line), update of a changed script, `status`,
 `pin update` between two commits (old -> new commit, `pin install` proposed for the tool whose
 version changed); `tests/login-tests.sh` 18 cases passed.
 
+Facts, 2026-12-31, version 0.6.1: unused variable removed, no change in behaviour; `shellcheck -x`
+without findings; `tests/login-tests.sh` 18 cases passed (in a container, no Proxmox).
+
 Not yet tested: the refusal of `start` (not testable on the test node while its own claude-remote is
 running); a real renewal through `claude-remote login`; installation on a Proxmox Backup Server host; the real download and run of the Claude
-Code installer through `pin`; `pin uninstall` on a real host; `shellcheck -x` (not available on the
-test node).
+Code installer through `pin`; `pin uninstall` on a real host.
 
 Test procedure on a node:
 

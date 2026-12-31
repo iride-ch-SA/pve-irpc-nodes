@@ -63,7 +63,7 @@ MAIL_RELAY_PROVIDER=${opt_provider:-${MAIL_RELAY_PROVIDER:-infomaniak}}
 profile="$PROVIDERS_DIR/$MAIL_RELAY_PROVIDER"
 PROVIDER_SERVER="" PROVIDER_PORT="" PROVIDER_SPF_INCLUDE=""
 if [ "$MAIL_RELAY_PROVIDER" != custom ]; then
-    [ -f "$profile" ] || { err "unknown provider: $MAIL_RELAY_PROVIDER (available: $(ls "$PROVIDERS_DIR" | tr '\n' ' ')custom)"; exit 2; }
+    [ -f "$profile" ] || { err "unknown provider: $MAIL_RELAY_PROVIDER (available: $(find "$PROVIDERS_DIR" -type f -printf '%f\n' | sort | tr '\n' ' ')custom)"; exit 2; }
     # shellcheck source=mail-relay/providers/infomaniak
     . "$profile"
 fi

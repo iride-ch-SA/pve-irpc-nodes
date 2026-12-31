@@ -6,6 +6,7 @@
 set -u
 # shellcheck source=/dev/null
 . "$FAKE_CLAUDE_STATE"
+# shellcheck disable=SC2154 # variables of the state file
 save() { printf 'logged=%s\nend=%q\norg=%q\norgname=%q\nmode=%q\n' "$logged" "$end" "$org" "$orgname" "$mode" > "$FAKE_CLAUDE_STATE"; }
 case "$*" in
     "auth status --json")

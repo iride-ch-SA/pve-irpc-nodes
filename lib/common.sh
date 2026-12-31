@@ -38,6 +38,7 @@ item() {
 
 # tool_version: TOOL_VERSION of the tool being run (PIN_TOOL_DIR).
 tool_version() {
+    # shellcheck source=/dev/null
     (TOOL_VERSION=""; . "$PIN_TOOL_DIR/tool.conf"; echo "$TOOL_VERSION")
 }
 

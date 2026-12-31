@@ -113,6 +113,9 @@ repository with `QGA_LIB=lib/qga.sh`:
 - sandbox cycle with `PIN_SYSROOT`: install, repeated install, status, library changed (both tools
   report it, one install fixes it), uninstall of one tool keeps the library, of the last removes it.
 
+Version 0.1.1, 2026-12-31: code style only (`shellcheck -x` without findings), same behaviour; scripts,
+exit codes and checks of the options tried in a container with a fake `qm`, not on a guest.
+
 Not tested: other distributions (RHEL family, Alpine with busybox), guest reboot during a run.
 
 ## Rollback

@@ -91,7 +91,7 @@ expect "dns: two SPF records" 1 'ERROR: 2 v=spf1 records' "$rc" "$out"
 # Removal.
 pin "uninstall dry-run" 0 'remove +password.*no backup' uninstall mail-relay --dry-run
 pin "uninstall" 0 'Postfix delivers directly again' uninstall mail-relay --yes
-expect "main.cf as before" 0 'same' 0 "$(cmp -s "$t/main.before" "$S/etc/postfix/main.cf" && echo same || diff "$t/main.before" "$S/etc/postfix/main.cf")"
+expect "main.cf as before" 0 'same' 0 "$(diff "$t/main.before" "$S/etc/postfix/main.cf" && echo same)"
 expect "password files gone" 0 '^0$' 0 "$(find "$S/etc/postfix" -name 'sasl_passwd*' | wc -l)"
 expect "no secret anywhere in the sandbox" 0 '^none$' 0 "$(grep -rlF "$SECRET" "$S" 2>/dev/null || echo none)"
 pin "status after removal" 1 'mail-relay' status mail-relay

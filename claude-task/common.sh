@@ -18,6 +18,13 @@ TASKS="$S/root/claude/TASKS"
 TASK_DIRS="$TASKS $TASKS/scripts $TASKS/runs"
 STATE="$S/var/lib/claude-task"
 
+# installed_files: destinations of the shared files and of the units, one per line.
+installed_files() {
+    local n
+    for n in $SHARE_FILES; do echo "$SHARE_DST/$n"; done
+    for n in $UNIT_FILES; do echo "$UNIT_DIR/$n"; done
+}
+
 # registered_tasks: ids of the tasks registered (state files), one per line.
 registered_tasks() {
     [ -d "$STATE" ] || return 0

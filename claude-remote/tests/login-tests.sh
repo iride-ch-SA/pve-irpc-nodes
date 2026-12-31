@@ -51,7 +51,11 @@ sed -i '/LOGIN_WARN_DAYS/d' "$t/defaults"
 
 state true '+5 days' normal;   login_case "renewal, good code"      good 0 'Login renewed until'
 state true '+5 days' normal;   login_case "renewal, wrong code"     wrong 1 'NOT renewed'
-grep -q "end=.*$(date -u -d '+5 days' +%Y-%m-%d)" "$FAKE_CLAUDE_STATE" && { pass=$((pass + 1)); echo "ok    wrong code leaves the end unchanged"; } || { fail=$((fail + 1)); echo "FAIL  wrong code changed the end"; }
+if grep -q "end=.*$(date -u -d '+5 days' +%Y-%m-%d)" "$FAKE_CLAUDE_STATE"; then
+    pass=$((pass + 1)); echo "ok    wrong code leaves the end unchanged"
+else
+    fail=$((fail + 1)); echo "FAIL  wrong code changed the end"
+fi
 state false '-1 day' normal;   login_case "renewal from signed out" good 0 'not signed in.*|Login renewed'
 state true '+5 days' normal;   login_case "organisation changed"    otherorg 0 'organisation changed, now: Other Org'
 state true '+5 days' normal

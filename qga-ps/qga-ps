@@ -4,7 +4,7 @@
 # Usage: see qga-ps --help.
 set -euo pipefail
 
-QGA_PS_VERSION="0.2.0"
+QGA_PS_VERSION="0.2.1"
 TAG="qga-ps"
 
 usage() {
@@ -67,13 +67,13 @@ done
 qga_require
 [[ "$vmid" =~ ^[0-9]+$ ]] || die "VM id missing or not numeric (see qga-ps --help)"
 [[ "$timeout" =~ ^[0-9]+$ ]] || die "--timeout must be a number of seconds"
-[[ "$width" =~ ^[0-9]+$ ]] && [ "$width" -ge 40 ] || die "--width must be a number >= 40"
+{ [[ "$width" =~ ^[0-9]+$ ]] && [ "$width" -ge 40 ]; } || die "--width must be a number >= 40"
 [ -z "$status_pid" ] || [[ "$status_pid" =~ ^[0-9]+$ ]] || die "--status needs a numeric pid"
 
 qga_check_vm "$vmid"
 
 if [ -n "$status_pid" ]; then
-    [ "$have_code" -eq 0 ] && [ -z "$file" ] || die "--status does not take a script"
+    { [ "$have_code" -eq 0 ] && [ -z "$file" ]; } || die "--status does not take a script"
     qga_status "$vmid" "$status_pid"
 fi
 os=$(qga_os "$vmid")

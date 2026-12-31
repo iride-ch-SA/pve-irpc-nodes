@@ -4,7 +4,7 @@
 # Usage: see qga-sh --help.
 set -euo pipefail
 
-QGA_SH_VERSION="0.1.0"
+QGA_SH_VERSION="0.1.1"
 TAG="qga-sh"
 
 usage() {
@@ -70,7 +70,7 @@ qga_require
 qga_check_vm "$vmid"
 
 if [ -n "$status_pid" ]; then
-    [ "$have_code" -eq 0 ] && [ -z "$file" ] || die "--status does not take a script"
+    { [ "$have_code" -eq 0 ] && [ -z "$file" ]; } || die "--status does not take a script"
     qga_status "$vmid" "$status_pid"
 fi
 os=$(qga_os "$vmid")
@@ -81,6 +81,7 @@ qga_read_script "$have_code" "$code" "$file"
 # Wrapper run by /bin/sh in the guest: copies the script from standard input to a temporary file and
 # runs it with the interpreter ($1), so that commands in the script that read standard input get
 # /dev/null and not the rest of the script. The temporary file is deleted at the end.
+# shellcheck disable=SC2016 # expanded by the shell of the guest
 wrapper='f=$(mktemp /tmp/qga-sh.XXXXXX) || exit 125
 trap '\''rm -f "$f"'\'' EXIT
 cat > "$f" || exit 125

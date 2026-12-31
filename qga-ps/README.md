@@ -106,6 +106,9 @@ service, nothing in the guest.
 - Not tested: guests with PowerShell 7 only, output close to the agent's limit, guest reboot during a
   run.
 
+Version 0.2.1, 2026-12-31: code style only (`shellcheck -x` without findings), same behaviour; checks of
+the options tried in a container with a fake `qm`, not on a guest.
+
 Version 0.2.0, 2026-12-24: the code shared with `qga-sh` moved to `lib/qga.sh`; refusal of a VM whose
 guest agent reports an operating system other than Windows (`get-osinfo`), with a pointer to `qga-sh`.
 Tested, 2026-12-24, from the repository with `QGA_LIB=lib/qga.sh`, Windows Server 2025 guest: non-ASCII

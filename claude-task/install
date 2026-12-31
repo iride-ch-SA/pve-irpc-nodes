@@ -62,8 +62,7 @@ if [ "$PIN_DRY_RUN" = "1" ]; then
 fi
 confirm "Proceed?" || { log "installation cancelled"; exit 3; }
 
-for f in "$SCRIPT_DST" "$WIZARD_DST" $(for f in $SHARE_FILES; do echo "$SHARE_DST/$f"; done) \
-         $(for f in $UNIT_FILES; do echo "$UNIT_DIR/$f"; done); do
+for f in "$SCRIPT_DST" "$WIZARD_DST" $(installed_files); do
     [ ! -e "$f" ] || backup_file "$f"
 done
 install_file "$SCRIPT_SRC" "$SCRIPT_DST" 0755

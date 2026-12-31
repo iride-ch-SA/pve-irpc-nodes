@@ -81,6 +81,7 @@ for want in '--add-dir' "Edit(/$W/OKF/**)" 'Bash(zpool status *)' 'Bash(zpool sc
     expect "run: argument $want" 0 '^1$' 0 "$n"
 done
 expect "run: working folder" 0 "^$W\$" 0 "$(cat "$t/fake/cwd")"
+# shellcheck disable=SC2016 # literal backquotes
 expect "run: prompt with task, id and authorisation" 0 'task `listed`' 0 "$(cat "$t/fake/stdin")"
 expect "run: prompt with the instructions" 0 'Check the disks of this host' 0 "$(cat "$t/fake/stdin")"
 expect "run: OKF committed by the runner" 0 'task:listed .*: warning' 0 "$(git -C "$W/OKF" log --oneline -1)"
@@ -145,7 +146,7 @@ printf -- '---\nschedule: "*-*-* 05:00"\nbogus: 1\n---\nDo it.\n' > "$t/bad.md"
 run "validate: unknown key refused" 2 'unknown keys: bogus' validate "$t/bad.md"
 printf -- '---\nschedule: "not a time"\n---\nDo it.\n' > "$t/bad2.md"
 run "validate: bad schedule refused" 2 'schedule' validate "$t/bad2.md"
-expect "validate registers nothing" 0 '^none$' 0 "$(ls "$t/state" | grep bad || echo none)"
+expect "validate registers nothing" 0 '^none$' 0 "$(find "$t/state" -name '*bad*' | grep . || echo none)"
 out=$(FAKE_MODE=draft "$ct" assist --goal "check the disks every week" 2>&1); rc=$?
 expect "assist: draft as JSON" 0 '"schedule": "Mon' "$rc" "$out"
 expect "assist: goal in the prompt" 0 'check the disks every week' 0 "$(cat "$t/fake/stdin")"
@@ -191,7 +192,7 @@ run "disable" 0 'weekly .* disabled' list
 
 # Removal.
 run "remove" 0 'removed; task file' remove weekly --yes
-expect "units removed" 0 '^none$' 0 "$(ls "$t/units" | grep weekly || echo none)"
+expect "units removed" 0 '^none$' 0 "$(find "$t/units" -name '*weekly*' | grep . || echo none)"
 run "list after removal" 0 'not registered: .*weekly' list
 run "exec of a removed task refused" 2 'not registered' exec weekly
 

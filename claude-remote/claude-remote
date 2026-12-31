@@ -105,10 +105,10 @@ json_field() {
     printf '%s\n' "$1" | sed -n "s/.*\"$2\": *\"\{0,1\}\([^\",}]*\)\"\{0,1\}.*/\1/p" | head -n1
 }
 
-# login_state: sets LOGIN_LEVEL (ok|warning|critical), LOGIN_DAYS, LOGIN_END, LOGIN_ORG, LOGIN_TEXT.
+# login_state: sets LOGIN_LEVEL (ok|warning|critical), LOGIN_DAYS, LOGIN_END, LOGIN_TEXT.
 login_state() {
     local j logged end secs
-    LOGIN_LEVEL=critical LOGIN_DAYS="" LOGIN_END="" LOGIN_ORG=""
+    LOGIN_LEVEL=critical LOGIN_DAYS="" LOGIN_END=""
     if [ ! -x "$CLAUDE_REMOTE_BIN" ]; then
         LOGIN_TEXT="login: Claude Code not found ($CLAUDE_REMOTE_BIN)"
         return
@@ -120,7 +120,6 @@ login_state() {
     fi
     logged=$(json_field "$j" loggedIn)
     end=$(json_field "$j" loginExpiresAt)
-    LOGIN_ORG=$(json_field "$j" orgName)
     if [ "$logged" != true ]; then
         LOGIN_TEXT="login: not signed in — renew: claude-remote login"
         return
