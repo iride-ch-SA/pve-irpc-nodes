@@ -226,6 +226,20 @@ Facts, 2026-12-25, Proxmox VE 9.3 node, Claude Code 2.1.353:
 - Registration with the real login (ending 2027-01-17) and a default validity of 30 days: refused with
   the request to renew or shorten, as designed.
 
+Facts, 2026-12-31, version 0.2.1, `tests/run-tests.sh` in a container (systemd 255, no Proxmox), with
+the time zone UTC and Europe/Zurich: 106 cases passed. Fixed:
+
+- on a host whose time zone is UTC every task was refused ("no run of ..."): `systemd-analyze calendar`
+  prints the `(in UTC)` lines, the only ones read, only in other time zones;
+- with Claude Code missing, `exec` and `check --notify` ended without a result and without a mail: now
+  the run is recorded as `error` and both send the mail;
+- the closing quote of an `allowed` entry such as `qga-ps 100 -c 'Get-Service'` was removed; quotes are
+  now removed only when they enclose the whole entry;
+- `max_turns` not numeric: a message instead of a Python error;
+- `sort --compress-program` (runs a program) and the shortened forms of `--output` added to
+  `denied-commands`; the rules have not been tried with the real Claude Code;
+- `claude-task-new` no longer writes a `__pycache__` folder next to `claude-task`.
+
 Not yet tested: installation through `pin` on a real node, the form used by a person in a real terminal, real timers and the check timer, delivery of the
 mail outside the host, a run reaching `max_duration`, two tasks at the same time (lock),
 Proxmox Backup Server.

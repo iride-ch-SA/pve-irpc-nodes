@@ -35,7 +35,8 @@ task() { # task id front-matter-lines...
     local id=$1; shift
     { echo "---"; printf '%s\n' "$@"; echo "---"; echo "Check the disks of this host and record the result."; } > "$W/TASKS/$id.md"
 }
-last_result() { cat "$(ls -d "$W/TASKS/runs/$1"/*/ | tail -1)result.json"; }
+# The last run: runs started in the same second are <time>, <time>-2, ...: sorted without the final slash.
+last_result() { cat "$(find "$W/TASKS/runs/$1" -mindepth 1 -maxdepth 1 -type d | LC_ALL=C sort | tail -1)/result.json"; }
 
 # Registration.
 task weekly 'schedule: "Mon *-*-* 07:15"' 'description: weekly disk check'
@@ -107,6 +108,36 @@ PY
 "$ct" exec hourly >/dev/null 2>&1
 expect "validity ended: expired, timer disabled" 0 'expired' 0 "$(last_result hourly)$(tail -1 "$t/fake/systemctl")"
 expect "disable called" 0 'disable --now claude-task-hourly.timer' 0 "$(cat "$t/fake/systemctl")"
+
+# Time zone of the host: with UTC systemd-analyze prints no "(in UTC)" lines.
+for tz in UTC Etc/GMT Europe/Zurich America/New_York; do
+    out=$(TZ=$tz "$ct" validate weekly 2>&1); rc=$?
+    expect "validate with time zone $tz" 0 'valid: recurring, [45] run' "$rc" "$out"
+done
+
+# Claude Code missing: recorded and reported by mail, not only an exit code.
+task lost 'schedule: daily'
+run "task for the missing Claude Code" 0 registered add lost --yes
+rm -f "$t/fake/mail"
+CLAUDE_TASK_CLAUDE=/nonexistent "$ct" exec lost >/dev/null 2>&1; rc=$?
+expect "Claude Code missing: run recorded" 1 'Claude Code not found' "$rc" "$(last_result lost)"
+expect "Claude Code missing: mail of the run" 0 'lost: error' 0 "$(cat "$t/fake/mail" 2>&1)"
+rm -f "$t/fake/mail"
+out=$(CLAUDE_TASK_CLAUDE=/nonexistent "$ct" check --notify 2>&1); rc=$?
+expect "Claude Code missing: check goes on" 0 'no task can run: Claude Code not found' "$rc" "$out"
+expect "Claude Code missing: mail of the check" 0 'no task can run' 0 "$(cat "$t/fake/mail" 2>&1)"
+run "task removed" 0 removed remove lost --yes
+rm -f "$W/TASKS/lost.md"
+
+# Quotes in allowed, max_turns.
+task quotes 'schedule: daily' 'authorization: listed' 'allowed:' "  - qga-ps 100 -c 'Get-Service'" '  - "zpool scrub tank"'
+out=$("$ct" add quotes --yes 2>&1); rc=$?
+expect "allowed: quotes of the command kept" 0 "allowed      qga-ps 100 -c 'Get-Service'\$" "$rc" "$out"
+expect "allowed: quotes around the whole entry removed" 0 'allowed      zpool scrub tank$' "$rc" "$out"
+run "task removed" 0 removed remove quotes --yes
+rm -f "$W/TASKS/quotes.md"
+printf -- '---\nschedule: daily\nmax_turns: abc\n---\nDo it.\n' > "$t/turns.md"
+run "max_turns not a number refused" 2 'max_turns must be' validate "$t/turns.md"
 
 # Check without registering, and help of the agent.
 run "validate: valid file" 0 'valid: recurring' validate weekly

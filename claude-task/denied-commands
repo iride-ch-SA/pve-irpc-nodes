@@ -19,6 +19,7 @@ smartctl *-S *
 smartctl *--saveauto*
 smartctl *--set*
 sort *-o*
-sort *--output*
+sort *--o*
+sort *--co*
 ss *-K*
 ss *--kill*

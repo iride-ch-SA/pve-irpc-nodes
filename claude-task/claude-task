@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 ENV = os.environ.get
 # Paths; the environment overrides are for tests only.
 WORKDIR = ENV("CLAUDE_TASK_WORKDIR", "/root/claude")
@@ -160,6 +160,15 @@ def task_path(tid):
     return os.path.join(TASKS, f"{tid}.md")
 
 
+def unquote(text):
+    """Text without the pair of quotes around the whole of it; quotes that belong to the text, as in
+    qga-ps 100 -c 'Get-Service', stay."""
+    text = text.strip()
+    if len(text) >= 2 and text[0] in "'\"" and text[-1] == text[0] and text[0] not in text[1:-1]:
+        return text[1:-1].strip()
+    return text
+
+
 def read_task(tid, path=None):
     """Front matter (key: value, lists with '  - item') and instructions of TASKS/<id>.md (or of
     path, for validate)."""
@@ -177,7 +186,7 @@ def read_task(tid, path=None):
             continue
         item = re.match(r"\s+-\s+(.*)$", line)
         if item and key:
-            meta.setdefault(key, []).append(item.group(1).strip().strip("'\""))
+            meta.setdefault(key, []).append(unquote(item.group(1)))
             continue
         kv = re.match(r"([a-z_]+):\s*(.*)$", line)
         if not kv:
@@ -194,12 +203,15 @@ def read_task(tid, path=None):
     unknown = set(meta) - known
     if unknown:
         die(f"{path}: unknown keys: {', '.join(sorted(unknown))}")
+    turns = meta.get("max_turns") or "60"
+    if not re.fullmatch(r"[1-9]\d{0,5}", str(turns)):
+        die(f"{path}: max_turns must be a positive number")
     task = {
         "id": tid,
         "schedule": meta.get("schedule") or die(f"{path}: schedule missing"),
         "until": meta.get("until") or None,
         "max_duration": parse_duration(meta.get("max_duration") or "30min"),
-        "max_turns": int(meta.get("max_turns") or 60),
+        "max_turns": int(turns),
         "authorization": meta.get("authorization") or "read-only",
         "allowed": meta.get("allowed") or [],
         "scripts": meta.get("scripts") or [],
@@ -248,8 +260,12 @@ def occurrences(schedule, start, end, limit=MAX_OCCURRENCES + 1):
                         schedule], capture_output=True, text=True)
     if r.returncode != 0:
         die(f"schedule not valid for systemd: {schedule}: {r.stderr.strip()}")
+    # systemd prints the "(in UTC)" lines only if the time zone of the host is not UTC: without them the
+    # elapse times themselves are in UTC.
+    stamp = r": \w+ (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) \w+"
+    label = r"\(in UTC\)" if "(in UTC)" in r.stdout else r"(?:Next elapse|Iteration #\d+)"
     out = []
-    for m in re.finditer(r"\(in UTC\): \w+ (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC", r.stdout):
+    for m in re.finditer(label + stamp, r.stdout):
         t = dt.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc)
         if t > end:
             break
@@ -260,8 +276,9 @@ def occurrences(schedule, start, end, limit=MAX_OCCURRENCES + 1):
 # --- Login of Claude Code ---------------------------------------------------------------------------
 
 def claude_bin():
-    for p in (ENV("CLAUDE_TASK_CLAUDE", ""), "/usr/local/bin/claude", "/root/.local/bin/claude"):
-        if p and os.access(p, os.X_OK):
+    test = ENV("CLAUDE_TASK_CLAUDE")
+    for p in (test,) if test else ("/usr/local/bin/claude", "/root/.local/bin/claude"):
+        if os.access(p, os.X_OK):
             return p
     die("Claude Code not found (pin install claude-remote installs it)", 1)
 
@@ -692,7 +709,12 @@ def cmd_exec(a):
         result.update(status="expired", summary=f"validity ended {fmt(until)}: timer disabled")
         finish(tid, d, result, policy)
         return 0
-    end = login_end()
+    try:
+        end = login_end()
+    except Failure as e:
+        result.update(status="error", summary=str(e))
+        finish(tid, d, result, policy)
+        return 1
     if not end or end <= now() + dt.timedelta(seconds=task["max_duration"]):
         result.update(status="skipped-login", summary=f"login of Claude Code ends {fmt(end)}: claude-remote login")
         finish(tid, d, result, policy)
@@ -870,7 +892,13 @@ def cmd_check(a):
     """Runs missed while the host or the timer was down, problems since the last check, tasks and
     login about to end. Called at boot and daily by claude-task-check.timer (--notify: mail)."""
     t, lines = now(), []
-    login = login_end()
+    login, claude = None, True
+    try:
+        login = login_end()
+    except Failure as e:
+        claude = False
+        if registry():
+            lines.append(f"no task can run: {e}")
     for reg in registry():
         since = parse_time(reg.get("checked") or reg["registered"])
         until = parse_time(reg["until"])
@@ -887,7 +915,7 @@ def cmd_check(a):
         state, nxt = state_of(reg)
         if state == "active" and until - t < dt.timedelta(days=3):
             lines.append(f"{reg['id']}: valid until {fmt(until)} (claude-task add {reg['id']} to extend)")
-        if state == "active" and nxt and (not login or login < nxt):
+        if claude and state == "active" and nxt and (not login or login < nxt):
             lines.append(f"{reg['id']}: next run {fmt(nxt)} after the end of the login ({fmt(login)}): claude-remote login")
         if upto > since:
             reg["checked"] = upto.isoformat()

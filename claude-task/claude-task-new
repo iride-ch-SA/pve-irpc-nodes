@@ -26,6 +26,7 @@ WHIPTAIL = os.environ.get("CLAUDE_TASK_WHIPTAIL", "whiptail")
 
 def load_claude_task():
     """claude-task as a module: the same checks of schedule, validity, login and task file."""
+    sys.dont_write_bytecode = True     # no __pycache__ next to the command or in the clone
     loader = importlib.machinery.SourceFileLoader("claude_task", CT_BIN)
     spec = importlib.util.spec_from_loader("claude_task", loader)
     mod = importlib.util.module_from_spec(spec)
