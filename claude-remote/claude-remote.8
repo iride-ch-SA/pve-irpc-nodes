@@ -1,10 +1,10 @@
 .\" claude-remote(8) — pve-irpc-nodes, tool claude-remote
-.TH CLAUDE-REMOTE 8 "2026-12-23" "pve-irpc-nodes" "Proxmox host administration"
+.TH CLAUDE-REMOTE 8 "2026-12-31" "pve-irpc-nodes" "Proxmox host administration"
 .SH NAME
 claude-remote \- persistent Claude Code Remote Control on a Proxmox VE or Proxmox Backup Server host
 .SH SYNOPSIS
 .B claude-remote
-.RB [ start | stop | restart | status | attach | login | login-status | first-steps | help ]
+.RB [ start | stop | restart | status | activity | attach | login | login-status | first-steps | help ]
 .SH DESCRIPTION
 .B claude-remote
 runs
@@ -53,9 +53,32 @@ followed by
 Needed after a Claude Code update.
 .TP
 .B status
-Two lines: running (since when) or not, and the state of the Claude Code login
-(see
+Running (since when) or not, how many sessions are waiting, working or idle
+(only while running, see
+.BR activity ),
+and the state of the Claude Code login (see
 .BR login-status ).
+.TP
+.BR activity " [" --commands ]
+What the Claude Code sessions served by claude-remote are doing. For each one:
+.B working
+(a turn is running),
+.B waiting
+(for the operator, with the reason, for example a permission prompt) or
+.BR idle ,
+since when, and its name; below, the tools running now with their duration, the
+commands left in background and the subagents. A tool is shown with the
+description given by Claude or the file it works on. With
+.B --commands
+the command lines are shown too: they may contain passwords or tokens.
+Reads only, and does not disturb the sessions. Exit status 0 printed, 1
+claude-remote not running, 2 wrong usage, 3 list not readable. To follow it:
+.BR "watch claude-remote activity" .
+The list comes from
+.BR "claude agents --json" ;
+the details come from files of Claude Code whose format is not documented, and
+may be missing after an update of Claude Code. Sessions started outside
+claude-remote (web shell, SSH, claude-task) are not listed.
 .TP
 .B attach
 Connects the current terminal to the Remote Control terminal, to read messages
@@ -189,6 +212,7 @@ shows only the dtach result; proceed as for a failed start.
 .nf
 claude-remote start
 claude-remote attach      # Ctrl+Q to detach
+claude-remote activity
 claude-remote login-status
 claude-remote login       # from the web shell
 claude-remote stop

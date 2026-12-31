@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# fake-claude — imitates `claude auth status --json` and `claude auth login` for the login tests.
+# fake-claude — imitates `claude auth status --json`, `claude auth login` and `claude agents --json` (content of
+# $FAKE_CLAUDE_AGENTS) for the tests.
 # State in $FAKE_CLAUDE_STATE (sourced): logged=true|false, end=<ISO 8601>, org=<id>, orgname=<name>,
 # mode=normal|nofield|oneline|hang|silent|ttyread (reads the terminal if stdin is one, like a
 # program that sets terminal modes: stopped when run in a background process group).
@@ -19,6 +20,7 @@ case "$*" in
             nofield) printf '{\n  "loggedIn": %s,\n  "authMethod": "claude.ai",\n  "email": "someone@example.invalid",\n  "orgId": "%s",\n  "orgName": "%s"\n}\n' "$logged" "$org" "$orgname" ;;
             *) printf '{\n  "loggedIn": %s,\n  "authMethod": "claude.ai",\n  "loginExpiresAt": "%s",\n  "email": "someone@example.invalid",\n  "orgId": "%s",\n  "orgName": "%s"\n}\n' "$logged" "$end" "$org" "$orgname" ;;
         esac ;;
+    "agents --json") cat "${FAKE_CLAUDE_AGENTS:-/dev/null}" ;;
     "auth login --claudeai")
         printf '\033]8;;\007Browser didn'"'"'t open? Use the url below to sign in\r\n\r\nhttps://claude.ai/oauth/authorize?code=true&state=fake\007\r\n\r\n'
         printf 'Paste code here if prompted > '
