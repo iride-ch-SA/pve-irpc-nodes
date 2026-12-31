@@ -31,17 +31,22 @@ ms() { echo $(($(date -d "$1" +%s) * 1000)); }
 use() { # use time message-id tool-id name input-json
     printf '{"type":"assistant","timestamp":"%s","message":{"id":"%s","content":[{"type":"tool_use","id":"%s","name":"%s","input":%s}]}}\n' "$(iso "$1")" "$2" "$3" "$4" "$5"
 }
-result() { printf '{"type":"user","timestamp":"%s","message":{"content":[{"type":"tool_result","tool_use_id":"%s","content":"x"}]}}\n' "$(iso "$1")" "$2"; }
+result() { # result time tool-id [toolUseResult-json]
+    printf '{"type":"user","timestamp":"%s","toolUseResult":%s,"message":{"content":[{"type":"tool_result","tool_use_id":"%s","content":"x"}]}}\n' "$(iso "$1")" "${3:-\"x\"}" "$2"
+}
+started() { printf '{"type":"call-started","timestamp":"%s","toolUseId":"%s"}\n' "$(iso "$1")" "$2"; }
 
-# A process standing for a session, with two children like the shells of the Bash tool (one in the
-# foreground, one in background) and one that is not a shell of the Bash tool (an MCP server).
+# A process standing for a session, with four children like the shells of the Bash tool (requested in
+# background, moved to the background, of a subagent, in the foreground) and one that is not a shell of the Bash tool (an MCP server).
 bash -c 'bash -c "sleep 60; : /root/.claude/shell-snapshots/a" & bash -c "sleep 60; : mcp-server" &
-    sleep 7; bash -c "sleep 60; : /root/.claude/shell-snapshots/b" & wait' & busy=$!
+    sleep 7; bash -c "sleep 60; : /root/.claude/shell-snapshots/b" &
+    sleep 7; bash -c "sleep 60; : /root/.claude/shell-snapshots/c" &
+    sleep 7; bash -c "sleep 60; : /root/.claude/shell-snapshots/d" & wait' & busy=$!
 sleep 60 & idle=$!
 sleep 60 & waiting=$!
 sleep 60 & outside=$!
 bgtime=$(date +%s)
-sleep 8
+sleep 22
 mapfile -t children < <(pgrep -P "$busy")
 pids=("$busy" "$idle" "$waiting" "$outside" "${children[@]}")
 for c in "${children[@]}"; do mapfile -t -O "${#pids[@]}" pids < <(pgrep -P "$c"); done
@@ -56,11 +61,15 @@ printf '{"statusUpdatedAt":%s}' "$(ms '-3 min')" > "$t/claude/sessions/$busy.jso
 printf '{"statusUpdatedAt":%s}' "$(ms '-2 hours')" > "$t/claude/sessions/$idle.json"
 {
     use '-9 min' m0 t0 Read '{"file_path":"/old/interrupted"}'
-    use "@$bgtime" m1 t1 Bash '{"command":"backup --password hunter2","description":"Copy the archive","run_in_background":true}'
-    result "@$bgtime" t1
+    use "@$((bgtime - 40))" m1 t1 Bash '{"command":"backup --password hunter2","description":"Copy the archive","run_in_background":true}'
+    result "@$bgtime" t1 '{"backgroundTaskId":"b1"}'
+    use '-9 min' m1 t7 Bash '{"command":"x","description":"Moved to background"}'
+    started "@$((bgtime + 7))" t7
+    result '-1 sec' t7 '{"backgroundTaskId":"b2"}'
     echo 'not json'
     echo '{"type":"queue-operation"}'
-    use '-1 sec' m2 t2 Bash '{"command":"zfs list -o secret","description":"List the datasets"}'
+    use '-5 min' m2 t2 Bash '{"command":"zfs list -o secret","description":"List the datasets"}'
+    started '-1 sec' t2
     use '-1 sec' m2 t3 Edit '{"file_path":"/etc/hosts","new_string":"private text"}'
     use '-1 sec' m2 t4 Read '{"file_path":"/done"}'
     result '-1 sec' t4
@@ -70,11 +79,11 @@ printf '{"statusUpdatedAt":%s}' "$(ms '-2 hours')" > "$t/claude/sessions/$idle.j
 use '-2 hours' m9 t9 Bash '{"command":"x","description":"Stale tool"}' > "$proj/s-idle.jsonl"
 use '-1 min' m3 t1 Write '{"file_path":"/etc/fstab"}' > "$proj/s-wait.jsonl"
 sub="$proj/s-busy/subagents"
-echo '{"agentType":"Explore","description":"Look for logs","finished":false}' > "$sub/agent-1.meta.json"
-use '-1 sec' m1 t1 Grep '{"pattern":"error"}' > "$sub/agent-1.jsonl"
+echo '{"agentType":"Explore","description":"Look for logs"}' > "$sub/agent-1.meta.json"
+use "@$((bgtime + 14))" m1 t1 Bash '{"command":"sleep hunter4","description":"Count the errors"}' > "$sub/agent-1.jsonl"
 echo '{"agentType":"Explore","description":"Finished agent","finished":true}' > "$sub/agent-2.meta.json"
 : > "$sub/agent-2.jsonl"
-echo '{"agentType":"Explore","description":"Cut off agent","finished":false}' > "$sub/agent-3.meta.json"
+echo '{"agentType":"Explore","description":"Cut off agent"}' > "$sub/agent-3.meta.json"
 touch -d '-1 day' "$sub/agent-3.jsonl"
 
 out=$("$cr" activity 2>&1); rc=$?
@@ -87,16 +96,18 @@ has   "waiting with its reason"              '^waiting \(permission prompt\) —
 has   "tool waiting for permission"          'Write: /etc/fstab \(1 min\)' "$out"
 has   "idle since"                           '^idle for 2 h 00 min — Idle one$' "$out"
 hasnt "idle: no stale tool"                  'Stale tool' "$out"
-has   "running tool with description"        '^    Bash: List the datasets \([0-9]+ s\)$' "$out"
+has   "running tool with description"        '^    Bash: List the datasets \([0-9] s\)$' "$out"
 has   "running tool on a file"               'Edit: /etc/hosts' "$out"
 hasnt "finished tool left out"               '/done' "$out"
 hasnt "interrupted tool left out"            'interrupted' "$out"
 has   "URL: host only"                       'WebFetch: example\.invalid \(' "$out"
 has   "command in background"                'in background: Bash: Copy the archive \(' "$out"
-has   "subagent and its tool"                'subagent Look for logs: Grep: error' "$out"
+has   "subagent and its tool"                'subagent Look for logs: Bash: Count the errors \([0-9]+ s\)$' "$out"
 hasnt "finished or cut off subagents"        'Finished agent|Cut off agent' "$out"
 hasnt "no command lines, no secrets"         'hunter|zfs list|private text|token|user:pw' "$out"
-code  "one background command"               1 "$(grep -c 'in background' <<< "$out")"
+has   "command moved to the background"      'in background: Bash: Moved to background \(' "$out"
+hasnt "every shell identified"               'not identified' "$out"
+code  "two background commands"              2 "$(grep -c 'in background' <<< "$out")"
 out=$("$cr" activity --commands 2>&1)
 has   "--commands shows the command line"    'Bash: zfs list -o secret' "$out"
 "$cr" activity --wrong >/dev/null 2>&1; code "wrong option" 2 "$?"
@@ -109,6 +120,7 @@ echo '{"type":"assistant","timestamp":"'"$(iso '-5 sec')"'","message":{"id":"m8"
 out=$("$cr" activity 2>&1)
 has   "no tool running"                      'thinking or writing \(last step [0-9]+ s ago\)' "$out"
 hasnt "text of the conversation not shown"   'private words' "$out"
+has   "shell without its call"               'shell command, call not identified \(' "$out"
 rm -rf "$t/claude"; mkdir "$t/claude"
 out=$("$cr" activity 2>&1); rc=$?
 code  "without Claude Code files: code"      0 "$rc"

@@ -272,9 +272,12 @@ def describe(name, args):
 
 
 def transcript(path):
-    """(tools without a result, background Bash calls, time of the last entry). A new assistant
-    message means that the tools of the previous one have ended, whatever happened to them."""
-    pending, background, last, message = {}, [], None, None
+    """(tools without a result, background calls, time of the last entry). A tool is (time, name,
+    input): the time is that of its call-started entry if there is one, otherwise of the request,
+    which may be earlier. For a background call without call-started it is that of the result,
+    written when its shell starts. A new assistant message means
+    that the tools of the previous one have ended, whatever happened to them."""
+    pending, calls, started, background, last, message = {}, {}, {}, [], None, None
     try:
         with open(path, "rb") as f:
             size = f.seek(0, 2)
@@ -286,6 +289,8 @@ def transcript(path):
         try:
             entry = json.loads(line)
             kind = entry.get("type")
+            if kind == "call-started":
+                started[entry["toolUseId"]] = epoch(entry["timestamp"])
             if kind not in ("assistant", "user"):
                 continue
             stamp = epoch(entry["timestamp"])
@@ -296,15 +301,17 @@ def transcript(path):
                 pending.clear()
             for block in content if isinstance(content, list) else []:
                 if block.get("type") == "tool_use":
-                    call = (stamp, block["name"], block.get("input") or {})
-                    pending[block["id"]] = call
-                    if call[2].get("run_in_background"):
-                        background.append(call)
+                    pending[block["id"]] = calls[block["id"]] = (stamp, block["name"], block.get("input") or {})
                 elif block.get("type") == "tool_result":
-                    pending.pop(block.get("tool_use_id"), None)
+                    use = block.get("tool_use_id")
+                    pending.pop(use, None)
+                    outcome = entry.get("toolUseResult")
+                    if use in calls and isinstance(outcome, dict) and outcome.get("backgroundTaskId"):
+                        background.append((started.get(use, stamp),) + calls[use][1:])
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
-    return sorted(pending.values(), key=lambda c: c[0]), background, last
+    tools = [(started.get(use, call[0]),) + call[1:] for use, call in pending.items()]
+    return sorted(tools, key=lambda c: c[0]), background, last
 
 
 def shells(pid):
@@ -344,34 +351,43 @@ def details(session):
             lines.append("%s (%s)" % (describe(name, args), ago(stamp)))
         if not pending and last and session["status"] == "busy":
             lines.append("no tool running: Claude is thinking or writing (last step %s ago)" % ago(last))
-    running = shells(session["pid"])
-    in_background = []
-    for start in running:
-        near = [c for c in background if abs(c[0] - start) <= 5]
-        if near:
-            in_background.append((start, describe(*min(near, key=lambda c: abs(c[0] - start))[1:])))
-    known = [start for start, _ in in_background]
-    others = [start for start in running if start not in known]
-    # The shell of a Bash call in the foreground is already listed above. A call that is queued or
-    # waits for permission has no shell yet.
-    for stamp, name, args in pending if busy else []:
-        if name == "Bash" and not args.get("run_in_background") and others:
-            others.remove(min(others, key=lambda s: abs(s - stamp)))
-    in_background += [(start, "Bash") for start in others]
-    for start, what in sorted(in_background):
-        lines.append("in background: %s (%s)" % (what, ago(start)))
+    front = [c for c in pending if busy and c[1] == "Bash"]
     for meta_path in sorted(glob.glob(glob.escape(path[:-len(".jsonl")]) + "/subagents/agent-*.meta.json")) if path else []:
         meta = read_json(meta_path)
         log = meta_path[:-len(".meta.json")] + ".jsonl"
         try:
-            # finished stays false for a subagent cut off with an earlier process of the session.
-            if meta.get("finished") is not False or os.path.getmtime(log) < session.get("startedAt", 0) / 1000:
+            # "finished" is written at the end: a subagent cut off with an earlier process of the
+            # session never gets it.
+            if meta.get("finished") or os.path.getmtime(log) < session.get("startedAt", 0) / 1000:
                 continue
         except (OSError, TypeError):
             continue
-        tools = transcript(log)[0]
-        doing = "; ".join(describe(name, args) for _, name, args in tools) or "thinking or writing"
+        tools, left, step = transcript(log)
+        front += [c for c in tools if c[1] == "Bash"]
+        background = background + left
+        doing = "; ".join("%s (%s)" % (describe(name, args), ago(stamp)) for stamp, name, args in tools)
+        if not doing:
+            doing = "thinking or writing" + (" (last step %s ago)" % ago(step) if step else "")
         lines.append("subagent %s: %s" % (clean(meta.get("description") or meta.get("agentType") or "", 60), doing))
+    running = shells(session["pid"])
+    # Which call started each shell: the closest in time, one shell per call. The shells of
+    # subagents are children of the session too. The shell of a call in the foreground is already
+    # listed above; a call that waits for permission has no shell yet.
+    pairs = sorted((abs(call[0] - start), i, j) for i, start in enumerate(running)
+                   for j, call in enumerate(front + background))
+    owner = {}
+    for distance, i, j in pairs:
+        if distance <= 5 and i not in owner and j not in owner.values():
+            owner[i] = j
+    in_background = []
+    for i, start in enumerate(running):
+        j = owner.get(i)
+        if j is None:
+            in_background.append((start, "shell command, call not identified"))
+        elif j >= len(front):
+            in_background.append((start, "in background: " + describe(*background[j - len(front)][1:])))
+    for start, what in sorted(in_background):
+        lines.append("%s (%s)" % (what, ago(start)))
     return lines
 
 
