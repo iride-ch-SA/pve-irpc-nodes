@@ -11,7 +11,8 @@ shells.
 its login session go away with the websocket. `claude-remote` moves the process out of that session.
 
 Also: the state of the claude.ai login that Remote Control needs (days left) in `status`, in the
-banner and in `login-status`, and its interactive renewal with `claude-remote login`.
+banner and in `login-status`, and its interactive renewal with `claude-remote login`; and what the
+sessions are doing, with `claude-remote activity`.
 
 Out of scope: updating Claude Code (its own auto-updater does it), trusting the working folder
 (interactive, done once by the operator), unattended renewal of the login, starting Remote Control at
@@ -24,7 +25,7 @@ boot.
   not installed, claude-remote is not installed either):
   - the tool [`claude-env`](../claude-env/README.md), which creates the working folder `/root/claude`
     with its rules (and needs `git`);
-  - Debian packages `dtach` and `curl`. On Proxmox VE `dtach` is already a dependency of `pve-manager`;
+  - Debian packages `dtach`, `curl` and `python3` (used by `activity`). On Proxmox VE `dtach` is already a dependency of `pve-manager`;
     on Proxmox Backup Server it is usually missing (inference, probability high: it is not a dependency
     of `proxmox-backup-server`).
   - **Claude Code** for root at `/root/.local/bin/claude`, installed with the official native installer
@@ -65,8 +66,35 @@ boot.
 - Claude's output goes to the dtach terminal, not to the journal; `journalctl -u claude-remote` only shows
   the dtach result.
 
-Commands: `start`, `stop`, `restart`, `status`, `attach`, `login`, `login-status`, `first-steps`, `help` — see
+Commands: `start`, `stop`, `restart`, `status`, `activity`, `attach`, `login`, `login-status`, `first-steps`, `help` — see
 `man claude-remote`.
+
+### Activity of the sessions
+
+`claude-remote activity` lists the sessions served by the unit, those waiting for the operator first;
+`status` shows only the count. `watch claude-remote activity` follows it. Example:
+
+```
+sessions: 1 working, 1 idle
+
+working for 25 s — Storage check
+    Bash: List the datasets (5 s)
+    subagent Look for errors: Bash: Read the journal (4 s)
+    in background: Bash: Copy the archive (12 min)
+
+idle for 20 min — Backup review
+```
+
+- **List and state** come from `claude agents --json`, documented by Anthropic
+  ([agent view](https://code.claude.com/docs/en/agent-view)): `busy` (shown as working), `waiting` with
+  its reason, `idle`. Only the processes in the unit's cgroup are kept: sessions of the web shell, SSH
+  and `claude-task` are not shown.
+- **Details** come from files under `/root/.claude` (`sessions/<pid>.json`, transcripts, subagents)
+  whose format is not documented (read on Claude Code 2.1.352: it may change), and from the shells found
+  in `/proc`. If they cannot be interpreted, the list is still printed.
+- **Not shown**: the text of the conversation, file contents, URLs beyond the host. Command lines, which
+  may contain secrets, only with `--commands`; otherwise the description written by Claude.
+- It only reads. Exit codes: 0 printed, 1 not running, 2 usage, 3 list not readable.
 
 ### Login of Claude Code
 
@@ -197,7 +225,14 @@ version changed); `tests/login-tests.sh` 18 cases passed.
 Facts, 2026-12-31, version 0.6.1: unused variable removed, no change in behaviour; `shellcheck -x`
 without findings; `tests/login-tests.sh` 18 cases passed (in a container, no Proxmox).
 
-Not yet tested: the refusal of `start` (not testable on the test node while its own claude-remote is
+Facts, 2026-12-31, version 0.7.0, `activity`: run from a temporary folder (not installed) on a Proxmox VE
+9 node with Claude Code 2.1.352, 0.09 s: three sessions with their state; a command in the foreground,
+one in background and one of a subagent listed once each, with description and duration; the subagent
+gone from the list at its end. `tests/activity-tests.sh` (34 cases, with invented transcripts) and
+`tests/login-tests.sh` (18 cases) passed in a container.
+
+Not yet tested: `activity` on a node with a session waiting for permission and with a command moved to
+the background by its timeout (simulated only); the refusal of `start` (not testable on the test node while its own claude-remote is
 running); a real renewal through `claude-remote login`; installation on a Proxmox Backup Server host; the real download and run of the Claude
 Code installer through `pin`; `pin uninstall` on a real host.
 
@@ -219,6 +254,8 @@ running.
 
 ## Known limits
 
+- `activity` shows a tool that waits its turn after another one like a running one, with the time since
+  it was requested.
 - After a node reboot Remote Control must be started by hand.
 - After a Claude Code update, `claude-remote restart` is needed for Remote Control to use the new
   version (inference, probability high: the running process keeps the binary it started with).
