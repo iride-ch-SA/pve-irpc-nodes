@@ -1,0 +1,328 @@
+#!/usr/bin/env bash
+# nas-access — SSH access from this host to a NAS, only while the operator keeps it unlocked.
+# The key is stored encrypted; "unlock" asks its passphrase and keeps the decrypted key in the memory
+# of a dedicated ssh-agent (transient unit nas-access.service) for a limited time. When the unit stops,
+# at the end of the window or with "lock", the key is gone and the open connections are closed.
+# Part of pve-irpc-nodes; documentation in nas-access/README.md.
+set -euo pipefail
+umask 077
+
+DIR=/etc/nas-access
+CONF=$DIR/config
+KEY=$DIR/key
+KNOWN=$DIR/known_hosts
+BASELINE=/var/lib/nas-access/baseline
+UNIT=nas-access.service
+RUN=/run/nas-access
+SOCK=$RUN/agent.sock
+# Name of the NAS in known_hosts and in the constraint of the key, whatever its address and port.
+ALIAS=nas
+DEFAULT_WINDOW=30m
+DEFAULT_MAX=4h
+LOCKED=77
+
+usage() {
+    cat <<EOF
+Usage: nas-access <command>
+
+For the operator, in a terminal outside Claude Code:
+  setup --host <address> [--port 22] [--user root] [--from <address>] [--max $DEFAULT_MAX] [--new-key]
+                      key with passphrase, identity of the NAS, line to authorise on the NAS
+  unlock [<time>]     opens the access for a time such as 45m or 2h (default $DEFAULT_WINDOW)
+  key                 prints again the line to authorise on the NAS
+
+For the operator and the agent:
+  status              locked (code 1) or unlocked (code 0), with the end of the window
+  run <command...>    runs a command on the NAS; standard input is passed on
+  lock                closes the access and every open connection
+
+Exit codes of run: those of the command; 255 connection failed; $LOCKED locked, or window ended meanwhile.
+EOF
+}
+
+say() { printf '%s\n' "$*"; }
+err() { printf 'nas-access: %s\n' "$*" >&2; }
+die() { err "$1"; exit "${2:-1}"; }
+journal() { logger --size 16384 -t nas-access -- "$*" 2>/dev/null || true; }
+
+# seconds time: 90s, 45m or 2h in seconds; 1 if not in this form.
+seconds() {
+    [[ $1 =~ ^([1-9][0-9]{0,3})([smh])$ ]] || return 1
+    case "${BASH_REMATCH[2]}" in
+        h) echo $((BASH_REMATCH[1] * 3600)) ;;
+        m) echo $((BASH_REMATCH[1] * 60)) ;;
+        s) echo "${BASH_REMATCH[1]}" ;;
+    esac
+}
+
+ask_yes() {
+    local answer
+    printf '%s [y/N] ' "$1"
+    read -r answer || return 1
+    case "$answer" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
+}
+
+load_conf() {
+    if [ ! -f "$CONF" ] || [ ! -f "$KEY" ]; then
+        die "no NAS configured: the operator runs 'nas-access setup --host <address>'" 2
+    fi
+    # shellcheck source=/dev/null
+    . "$CONF"
+}
+
+unlocked() { systemctl is-active --quiet "$UNIT" && [ -s "$RUN/until" ]; }
+
+# from_claude: 0 if this command descends from Claude Code or from a unit that runs it.
+from_claude() {
+    local pid=$$ exe
+    [ -z "${CLAUDECODE:-}" ] || return 0
+    ! grep -q '/claude-[^/]*\.\(service\|scope\)' /proc/self/cgroup || return 0
+    while [ "${pid:-0}" -gt 1 ]; do
+        exe=$(readlink "/proc/$pid/exe" 2>/dev/null || true)
+        case "$exe" in */claude|*/claude/*) return 0 ;; esac
+        [ "$(cat "/proc/$pid/comm" 2>/dev/null || true)" != claude ] || return 0
+        pid=$(awk '/^PPid:/ { print $2 }' "/proc/$pid/status" 2>/dev/null || true)
+    done
+    return 1
+}
+
+# operator_only command: the passphrase is typed by a person, never in a session of the agent.
+operator_only() {
+    ! from_claude || die "'$1' is reserved to the operator: run it in the web shell or SSH, outside Claude Code" 2
+    if [ ! -t 0 ] || [ ! -t 1 ]; then die "'$1' needs a terminal" 2; fi
+}
+
+key_encrypted() { ! ssh-keygen -y -P '' -f "$KEY" >/dev/null 2>&1; }
+
+# nas_ssh command...: the only way this tool connects. The scope is bound to the unit of the window:
+# when the unit stops, systemd terminates the ssh process too.
+nas_ssh() {
+    systemd-run --scope --quiet --collect -p BindsTo="$UNIT" -p After="$UNIT" -- \
+        ssh -F /dev/null -T -p "$NAS_PORT" -l "$NAS_USER" \
+        -o IdentityAgent="$SOCK" -o IdentityFile="$KEY.pub" -o IdentitiesOnly=yes \
+        -o PreferredAuthentications=publickey -o BatchMode=yes \
+        -o HostKeyAlias="$ALIAS" -o UserKnownHostsFile="$KNOWN" -o GlobalKnownHostsFile=/dev/null \
+        -o StrictHostKeyChecking=yes -o UpdateHostKeys=no \
+        -o ForwardAgent=no -o ClearAllForwardings=yes -o ControlMaster=no -o ControlPath=none \
+        -o ConnectTimeout=10 -o ServerAliveInterval=15 -o LogLevel=ERROR \
+        -- "$NAS_HOST" "$@"
+}
+
+# snapshot out: who can enter the NAS (keys, administrators, SSH server configuration). 1 if incomplete.
+snapshot() {
+    nas_ssh sh -s > "$1" <<'EOF' || return 1
+[ "$(id -u)" = 0 ] || echo "partial: not read as root"
+awk -F: '$3 == 0 { print "uid 0: " $1 }' /etc/passwd
+grep -E '^(administrators|sudo|wheel):' /etc/group
+[ ! -r /etc/ssh/sshd_config ] || echo "sshd_config: $(cksum < /etc/ssh/sshd_config)"
+cut -d: -f6 /etc/passwd | sort -u | while IFS= read -r h; do
+    for f in "$h/.ssh/authorized_keys" "$h/.ssh/authorized_keys2"; do
+        [ ! -r "$f" ] || awk -v f="$f" 'NF { print f ": " $0 }' "$f"
+    done
+done
+echo end
+EOF
+    [ "$(tail -n 1 "$1")" = end ]
+}
+
+# compare snapshot: 0 if equal to the baseline, otherwise prints the differences.
+compare() {
+    ! cmp -s "$BASELINE" "$1" || return 0
+    diff -U0 "$BASELINE" "$1" | tail -n +3 | grep '^[+-]' || true
+    return 1
+}
+
+authorised_line() {
+    say "from=\"$NAS_FROM\",restrict $(cat "$KEY.pub")"
+}
+
+stop_unit() {
+    ! systemctl is-active --quiet "$UNIT" || systemctl stop "$UNIT"
+}
+
+cmd_setup() {
+    local host="" port="" user="" from="" max="" new_key=0 addr
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --new-key) new_key=1; shift; continue ;;
+            --host|--port|--user|--from|--max) [ -n "${2:-}" ] || die "$1 without a value" 2 ;;
+            *) die "unknown option for setup: $1" 2 ;;
+        esac
+        case "$1" in
+            --host) host=$2 ;; --port) port=$2 ;; --user) user=$2 ;; --from) from=$2 ;; --max) max=$2 ;;
+        esac
+        shift 2
+    done
+    operator_only setup
+    NAS_HOST="" NAS_PORT="" NAS_USER="" NAS_FROM="" NAS_MAX=""
+    # shellcheck source=/dev/null
+    [ ! -f "$CONF" ] || . "$CONF"
+    # A new address needs a new source address, unless given.
+    [ -z "$host" ] || [ "$host" = "$NAS_HOST" ] || NAS_FROM=""
+    NAS_HOST=${host:-$NAS_HOST} NAS_PORT=${port:-${NAS_PORT:-22}} NAS_USER=${user:-${NAS_USER:-root}}
+    NAS_MAX=${max:-${NAS_MAX:-$DEFAULT_MAX}}
+    [ -n "$NAS_HOST" ] || die "give the address of the NAS: --host <address>" 2
+    [[ $NAS_HOST =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*$ ]] || die "--host: not an address: $NAS_HOST" 2
+    [[ $NAS_PORT =~ ^[1-9][0-9]{0,4}$ ]] || die "--port: not a port: $NAS_PORT" 2
+    [[ $NAS_USER =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || die "--user: not a user name: $NAS_USER" 2
+    seconds "$NAS_MAX" >/dev/null || die "--max: a time such as 45m or 4h" 2
+    NAS_FROM=${from:-$NAS_FROM}
+    if [ -z "$NAS_FROM" ]; then
+        addr=$(getent ahosts "$NAS_HOST" | awk 'NR == 1 { print $1 }' || true)
+        NAS_FROM=$(ip route get "${addr:-$NAS_HOST}" 2>/dev/null |
+            awk '{ for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit } }' || true)
+        [ -n "$NAS_FROM" ] || die "source address of this host towards the NAS not found: give --from <address>"
+    fi
+    [[ $NAS_FROM =~ ^[0-9A-Fa-f.:,/]+$ ]] || die "--from: not an address: $NAS_FROM" 2
+
+    stop_unit
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    ssh-keyscan -T 10 -p "$NAS_PORT" -t ed25519,ecdsa,rsa -- "$NAS_HOST" 2>/dev/null |
+        awk -v a="$ALIAS" '!/^#/ && NF >= 3 { $1 = a; print }' | sort > "$tmp/known" || true
+    [ -s "$tmp/known" ] || die "no SSH server answers on $NAS_HOST port $NAS_PORT: enable SSH on the NAS first"
+    if ! cmp -s "$tmp/known" "$KNOWN"; then
+        [ ! -f "$KNOWN" ] || say "WARNING: the identity of the NAS differs from the one recorded."
+        say "Identity presented by the NAS:"
+        ssh-keygen -lf "$tmp/known" | sed 's/^/  /'
+        ask_yes "Is it the expected NAS?" || die "cancelled: nothing changed" 3
+    fi
+    mkdir -p "$DIR" "$(dirname "$BASELINE")"
+    chmod 700 "$DIR" "$(dirname "$BASELINE")"
+    if [ "$new_key" -eq 1 ] || [ ! -f "$KEY" ] || ! key_encrypted; then
+        say "New key. Choose a long passphrase and keep it in the password manager, not on this host."
+        ssh-keygen -q -t ed25519 -a 100 -C "nas-access@$(hostname)" -f "$tmp/key" || die "key not created: nothing changed"
+        ! ssh-keygen -y -P '' -f "$tmp/key" >/dev/null 2>&1 || die "empty passphrase refused: nothing changed" 2
+        install -m 600 "$tmp/key" "$KEY"
+        install -m 644 "$tmp/key.pub" "$KEY.pub"
+    fi
+    if ! cmp -s "$tmp/known" "$KNOWN"; then
+        install -m 600 "$tmp/known" "$KNOWN"
+        rm -f "$BASELINE"
+    fi
+    {
+        echo "# $CONF — written by nas-access setup. Read with source."
+        printf 'NAS_HOST=%q\nNAS_PORT=%q\nNAS_USER=%q\nNAS_FROM=%q\nNAS_MAX=%q\n' \
+            "$NAS_HOST" "$NAS_PORT" "$NAS_USER" "$NAS_FROM" "$NAS_MAX"
+    } > "$tmp/config"
+    install -m 600 "$tmp/config" "$CONF"
+    journal "setup: $NAS_USER@$NAS_HOST:$NAS_PORT, from $NAS_FROM, max $NAS_MAX"
+    say ""
+    say "Add this line to ~/.ssh/authorized_keys of $NAS_USER on the NAS:"
+    say ""
+    authorised_line
+    say ""
+    say "Then: nas-access unlock"
+}
+
+cmd_unlock() {
+    local want=${1:-} secs max until i
+    [ $# -le 1 ] || die "unlock takes one time only" 2
+    operator_only unlock
+    load_conf
+    max=$(seconds "$NAS_MAX") || die "NAS_MAX in $CONF: a time such as 45m or 4h" 2
+    secs=$(seconds "${want:-$DEFAULT_WINDOW}") || die "not a time: $want (for example 45m or 2h)" 2
+    [ -n "$want" ] || [ "$secs" -le "$max" ] || secs=$max
+    [ "$secs" -le "$max" ] || die "$want is more than the maximum ($NAS_MAX, set with nas-access setup --max)" 2
+    key_encrypted || die "the key has no passphrase: nas-access setup --new-key" 2
+
+    stop_unit
+    tmp=$(mktemp -d)
+    keep=0
+    trap '[ "$keep" -eq 1 ] || systemctl stop "$UNIT" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+    trap 'exit 130' INT TERM HUP
+    # RuntimeMaxSec ends the window even if this shell is closed; no swap for the decrypted key.
+    systemd-run --quiet --collect --unit="$UNIT" --description="NAS access window" \
+        -p RuntimeDirectory=nas-access -p RuntimeDirectoryMode=0700 -p RuntimeMaxSec="$secs" \
+        -p MemorySwapMax=0 -p StandardOutput=null \
+        -p ExecStopPost="/usr/bin/logger -t nas-access window closed" \
+        /usr/bin/ssh-agent -D -a "$SOCK" || die "the window could not be opened"
+    until=$(($(date +%s) + secs))
+    for ((i = 0; i < 50; i++)); do [ ! -S "$SOCK" ] || break; sleep 0.1; done
+    [ -S "$SOCK" ] || die "ssh-agent did not start: journalctl -u $UNIT"
+    # The key can only be used towards the NAS recorded in known_hosts, as the configured user.
+    SSH_AUTH_SOCK=$SOCK SSH_ASKPASS_REQUIRE=never ssh-add -q -t "$secs" \
+        -H "$KNOWN" -h "$NAS_USER@$ALIAS" "$KEY" || die "the key was not unlocked"
+
+    snapshot "$tmp/now" || die "no access to $NAS_USER@$NAS_HOST: is the line shown by 'nas-access key' in authorized_keys? Locked again"
+    ! grep -q '^partial:' "$tmp/now" || say "Note: $NAS_USER is not root on the NAS, keys of other users are not checked."
+    if [ ! -f "$BASELINE" ]; then
+        say "Who can enter the NAS now, recorded for the next checks:"
+        sed '$d; s/^/  /' "$tmp/now"
+    elif ! compare "$tmp/now" > "$tmp/diff"; then
+        say "WARNING: keys, administrators or SSH configuration of the NAS changed since the last accepted check:"
+        sed 's/^/  /' "$tmp/diff"
+        journal "changes on the NAS shown at unlock: $(tr '\n' ' ' < "$tmp/diff")"
+        ask_yes "Are these changes expected?" || die "changes not accepted: locked again" 3
+    fi
+    install -D -m 600 "$tmp/now" "$BASELINE"
+    echo "$until" > "$RUN/until"
+    keep=1
+    journal "unlocked until $(date -d "@$until" '+%F %T %Z')"
+    say "Unlocked until $(date -d "@$until" '+%H:%M %Z'). To close earlier: nas-access lock"
+}
+
+cmd_status() {
+    local until
+    load_conf
+    if unlocked; then
+        until=$(cat "$RUN/until")
+        say "unlocked until $(date -d "@$until" '+%H:%M %Z') ($(((until - $(date +%s) + 59) / 60)) min left): $NAS_USER@$NAS_HOST"
+        return 0
+    fi
+    say "locked: the operator runs 'nas-access unlock' in a terminal outside Claude Code"
+    return 1
+}
+
+cmd_run() {
+    local rc=0
+    [ "${1:-}" != -- ] || shift
+    [ $# -gt 0 ] || die "run: no command" 2
+    load_conf
+    if ! unlocked; then
+        journal "refused, locked: $*"
+        die "locked: the operator runs 'nas-access unlock' in a terminal outside Claude Code" "$LOCKED"
+    fi
+    journal "run [$$]: $*"
+    nas_ssh "$@" || rc=$?
+    journal "end [$$]: code $rc"
+    if [ "$rc" -ne 0 ] && ! unlocked; then
+        die "the window ended during the command: check on the NAS what was carried out" "$LOCKED"
+    fi
+    return "$rc"
+}
+
+cmd_lock() {
+    load_conf
+    if ! unlocked; then
+        stop_unit
+        say "locked"
+        return 0
+    fi
+    tmp=$(mktemp -d)
+    trap 'systemctl stop "$UNIT" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+    trap 'exit 130' INT TERM HUP
+    # The baseline is not updated here: only the operator accepts changes, at the next unlock.
+    if ! snapshot "$tmp/now"; then
+        err "keys and administrators of the NAS not checked: they will be at the next unlock"
+    elif ! compare "$tmp/now" > "$tmp/diff"; then
+        say "WARNING: keys, administrators or SSH configuration of the NAS changed during the window:"
+        sed 's/^/  /' "$tmp/diff"
+        journal "changes on the NAS during the window: $(tr '\n' ' ' < "$tmp/diff")"
+    fi
+    systemctl stop "$UNIT"
+    say "locked"
+}
+
+cmd=${1:-help}
+[ $# -eq 0 ] || shift
+case "$cmd" in help|-h|--help) usage; exit 0 ;; esac
+[ "$(id -u)" -eq 0 ] || die "root required" 2
+case "$cmd" in
+    setup)  cmd_setup "$@" ;;
+    unlock) cmd_unlock "$@" ;;
+    key)    load_conf; authorised_line ;;
+    status) cmd_status ;;
+    run)    cmd_run "$@" ;;
+    lock)   cmd_lock ;;
+    *) usage >&2; exit 2 ;;
+esac

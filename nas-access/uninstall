@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# nas-access/uninstall — locks the access, then removes command, configuration, key and state.
+# The key is deleted without a copy (no copies of a secret); the rest is backed up.
+# Called by pin: pin uninstall nas-access [--dry-run] [--yes] [--diff]
+# Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=nas-access/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+[ $# -eq 0 ] || { err "unknown option for nas-access uninstall: $1"; exit 2; }
+require_root || exit 2
+
+files=()
+for f in "$CMD_DST" "$CONF_DIR/config" "$CONF_DIR/known_hosts" "$KEY.pub" "$STATE_DIR/baseline"; do
+    [ ! -e "$f" ] || files+=("$f")
+done
+if [ "${#files[@]}" -eq 0 ] && [ ! -e "$KEY" ]; then
+    echo "nas-access not installed: no changes"
+    exit 0
+fi
+for f in "${files[@]}"; do item "remove  $(shown "$f")"; done
+[ ! -e "$KEY" ] || item "remove  key $(shown "$KEY") (no backup)"
+if [ "$PIN_DRY_RUN" = "1" ]; then
+    echo "[dry-run] no changes made"
+    exit 0
+fi
+confirm "Proceed?" || { log "removal cancelled"; exit 3; }
+
+if [ -z "$S" ] && systemctl is-active --quiet nas-access.service; then
+    systemctl stop nas-access.service || { err "the access could not be locked: nothing removed"; exit 1; }
+fi
+had_key=0
+[ ! -e "$KEY" ] || had_key=1
+for f in "${files[@]}"; do
+    backup_file "$f"
+    rm -f "$f"
+    note "removed $f"
+done
+rm -f "$KEY"
+rmdir "$CONF_DIR" "$STATE_DIR" 2>/dev/null || true
+log "nas-access removed$(backup_where)"
+[ "$had_key" -eq 0 ] || echo "On the NAS, delete the line of this host from authorized_keys."

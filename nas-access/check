@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# nas-access/check — state of the nas-access installation.
+# Codes: 0 installed and consistent, 1 not installed, 2 installed but diverging.
+set -euo pipefail
+
+: "${PIN_ROOT:?run through pin}" "${PIN_TOOL_DIR:?run through pin}"
+# shellcheck source=lib/common.sh
+. "$PIN_ROOT/lib/common.sh"
+# shellcheck source=nas-access/common.sh
+. "$PIN_TOOL_DIR/common.sh"
+
+rc=0
+line() { printf '%-8s %s\n' "$1" "$2"; }
+
+if [ ! -e "$CMD_DST" ]; then
+    line missing "command $CMD_DST"
+    [ -e "$KEY" ] || exit 1
+    line differs "key $KEY still present"
+    exit 2
+fi
+if ! cmp -s "$CMD_DST" "$CMD_SRC"; then line differs "command $CMD_DST (content differs from the repository)"; rc=2
+elif [ "$(file_mode "$CMD_DST")" != 0755 ]; then line differs "command $CMD_DST: mode $(file_mode "$CMD_DST"), expected 0755"; rc=2
+else line ok "command $CMD_DST"; fi
+
+if [ ! -f "$KEY" ]; then
+    line info "no NAS configured: nas-access setup"
+elif [ "$(file_mode "$KEY")" != 0600 ]; then
+    line differs "key $KEY: mode $(file_mode "$KEY"), expected 0600"; rc=2
+elif ssh-keygen -y -P '' -f "$KEY" >/dev/null 2>&1; then
+    line differs "key $KEY has no passphrase: nas-access setup --new-key"; rc=2
+else
+    line ok "key $KEY, protected by a passphrase"
+fi
+exit "$rc"

@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# run-tests.sh — tests of nas-access with the real systemd, ssh-agent and a local sshd in the part of
+# the NAS. It writes /etc/nas-access, /usr/local/sbin/nas-access and /root/.ssh/authorized_keys: only on
+# a disposable machine, as root, with systemd running, openssh-server and expect installed.
+# Usage: DISPOSABLE=1 bash nas-access/tests/run-tests.sh   (SSHD=<path>: another sshd)
+set -u
+[ "${DISPOSABLE:-0}" = 1 ] || { echo "only on a disposable machine: set DISPOSABLE=1"; exit 2; }
+if [ -e /etc/nas-access ] || [ -e /root/.ssh/authorized_keys ]; then echo "not a clean machine"; exit 2; fi
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+sshd=${SSHD:-/usr/sbin/sshd}
+t=$(mktemp -d); pass=0 fail=0
+cleanup() {
+    systemctl stop nas-access.service test-nas.service 2>/dev/null
+    rm -rf "$t" /etc/nas-access /var/lib/nas-access /usr/local/sbin/nas-access /root/.ssh/authorized_keys
+}
+trap cleanup EXIT
+unset CLAUDECODE
+na=/usr/local/sbin/nas-access
+install -m 755 "$repo/nas-access/nas-access" "$na"
+ssh-keygen -q -t ed25519 -N '' -f "$t/hostkey"
+mkdir -p /run/sshd /root/.ssh; chmod 700 /root/.ssh
+printf '%s\n' "Port 2222" "ListenAddress 127.0.0.1" "HostKey $t/hostkey" "PermitRootLogin prohibit-password" \
+    "PidFile none" "StrictModes no" > "$t/sshd_config"
+systemd-run --quiet --collect --unit=test-nas "$sshd" -D -f "$t/sshd_config"
+sleep 1
+
+ok() { # ok name want-code regex got-code text
+    if [ "$4" -eq "$2" ] && printf '%s\n' "$5" | grep -Eq -- "$3"; then pass=$((pass + 1)); echo "ok    $1"
+    else fail=$((fail + 1)); echo "FAIL  $1: code $4 (want $2)"; printf '%s\n' "$5" | sed 's/^/      /'; fi
+}
+cmd() { # cmd name want-code regex args...: without a terminal, as the agent
+    local n=$1 c=$2 r=$3 out rc=0; shift 3
+    out=$("$na" "$@" 2>&1 </dev/null) || rc=$?
+    ok "$n" "$c" "$r" "$rc" "$out"
+}
+op() { # op name want-code regex passphrase answer args...: on a terminal, outside this session
+    local n=$1 c=$2 r=$3 pw=$4 yn=$5 out rc=0; shift 5
+    # shellcheck disable=SC2016 # $env and lindex are for expect
+    out=$(systemd-run --quiet --wait --pipe --collect -E PW="$pw" -E YN="$yn" expect -c '
+        set timeout 30
+        eval spawn '"$na $*"'
+        expect {
+            -re {try again.*: $} { send "\r"; exp_continue }
+            -re {passphrase[^\n]*: ?$} { send "$env(PW)\r"; exp_continue }
+            -re {\[y/N\] $} { send "$env(YN)\r"; exp_continue }
+            eof
+        }
+        exit [lindex [wait] 3]' 2>&1) || rc=$?
+    ok "$n" "$c" "$r" "$rc" "$out"
+}
+PW='correct horse battery'
+
+cmd "not configured" 2 'no NAS configured' run id
+cmd "setup without terminal refused" 2 'terminal' setup --host 127.0.0.1
+op "setup: identity refused" 3 'nothing changed' "$PW" n setup --host 127.0.0.1 --port 2222
+op "setup: empty passphrase refused" 2 'empty passphrase refused' '' y setup --host 127.0.0.1 --port 2222
+[ ! -e /etc/nas-access/key ]; ok "no key left" 0 . $? x
+op "setup" 0 'from="127.0.0.1",restrict ssh-ed25519' "$PW" y setup --host 127.0.0.1 --port 2222 --max 1h
+ssh-keygen -y -P '' -f /etc/nas-access/key >/dev/null 2>&1; ok "key encrypted" 255 . $? x
+op "unlock before the key is authorised" 1 'Locked again' "$PW" y unlock 5m
+cmd "locked after failed unlock" 1 '^locked' status
+"$na" key > /root/.ssh/authorized_keys
+
+cmd "read refused while locked" 77 'locked' run cat /etc/hostname
+cmd "unlock without terminal refused" 2 'terminal' unlock
+CLAUDECODE=1 cmd "unlock from Claude Code refused" 2 'reserved to the operator' unlock
+op "wrong passphrase" 1 'not unlocked' wrong y unlock 5m
+cmd "locked after wrong passphrase" 1 '^locked' status
+op "more than the maximum" 2 'more than the maximum' "$PW" y unlock 2h
+op "unlock" 0 'Unlocked until' "$PW" y unlock 5m
+cmd "status unlocked" 0 '^unlocked until .*5 min' status
+cmd "run" 0 '^0$' run id -u
+cmd "exit code of the command" 7 '' run exit 7
+out=$(echo "echo from-stdin" | "$na" run sh -s); ok "standard input" 0 from-stdin $? "$out"
+out=$(SSH_AUTH_SOCK=/run/nas-access/agent.sock ssh-add -T /etc/nas-access/key.pub 2>&1); ok "key refused outside the NAS" 1 . $? "$out."
+
+"$na" run sleep 60 >/dev/null 2>"$t/err" & bg=$!; sleep 2
+cmd "lock" 0 '^locked' lock
+wait "$bg"; ok "lock closes the open connection" 77 'window ended' $? "$(cat "$t/err")"
+! pgrep -f 'ssh -F /dev/null' >/dev/null; ok "no ssh process left" 0 . $? x
+[ ! -e /run/nas-access ]; ok "agent socket gone" 0 . $? x
+
+op "unlock again: nothing changed" 0 'Unlocked until' "$PW" n unlock 5m
+echo "ssh-ed25519 AAAAintruder extra" >> /root/.ssh/authorized_keys
+cmd "lock reports a key added meanwhile" 0 'AAAAintruder' lock
+op "changes not accepted: locked" 3 'AAAAintruder' "$PW" n unlock 5m
+cmd "locked after refusal" 1 '^locked' status
+op "changes accepted" 0 'Unlocked until' "$PW" y unlock 12s
+"$na" run sleep 40 >/dev/null 2>"$t/err"; ok "end of the window closes the connection" 77 'window ended' $? "$(cat "$t/err")"
+cmd "locked at the end of the window" 1 '^locked' status
+systemctl list-units --all 'nas-access*' 'run-*.scope' --no-legend | grep -q .; ok "no unit left" 1 . $? x
+
+ssh-keygen -q -t ed25519 -N '' -f "$t/hostkey2"; sed -i "s|$t/hostkey|$t/hostkey2|" "$t/sshd_config"
+systemctl stop test-nas; systemd-run --quiet --collect --unit=test-nas "$sshd" -D -f "$t/sshd_config"; sleep 1
+op "another identity on the same address refused" 1 'Locked again' "$PW" y unlock 5m
+
+echo; echo "$pass ok, $fail failed"
+[ "$fail" -eq 0 ]
