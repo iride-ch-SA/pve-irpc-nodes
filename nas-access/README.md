@@ -163,7 +163,8 @@ Fact, 2026-12-31, container with Ubuntu 24.04 (systemd 255, OpenSSH 9.6): 0.3.0,
 `synowebapi`; 0.1.0, 34 of 34 with `sshd` 9.6 and with `sshd` 8.2; `pin` cycle in the sandbox.
 Fact, 2026-12-31, 0.1.0, Proxmox VE 9 node and Synology NAS with DSM 7.4.1: `setup`, `unlock`, `run id` as root,
 `lock`; 0.2.0: update with `pin update`, `api list`, `api describe`, `api read`,
-also by the agent, in an attended session. Not yet tested there: 0.3.0 (secrets), the end of the window by itself, `api write`, Proxmox Backup Server.
+also by the agent, in an attended session; 0.3.0: secrets hidden, methods blocked, hidden values not
+written back, no answer left in `/run/nas-access`. Not yet tested there: the end of the window by itself, `api write`, Proxmox Backup Server.
 
 ## Removal
 
