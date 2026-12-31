@@ -22,6 +22,13 @@ if ! cmp -s "$CMD_DST" "$CMD_SRC"; then line differs "command $CMD_DST (content 
 elif [ "$(file_mode "$CMD_DST")" != 0755 ]; then line differs "command $CMD_DST: mode $(file_mode "$CMD_DST"), expected 0755"; rc=2
 else line ok "command $CMD_DST"; fi
 
+for pair in "$API_DST:$API_SRC" "$SKILL_DST:$SKILL_SRC"; do
+    f=${pair%%:*}
+    if [ ! -e "$f" ]; then line missing "$f"; rc=2
+    elif ! cmp -s "$f" "${pair#*:}"; then line differs "$f (content differs from the repository)"; rc=2
+    else line ok "$f"; fi
+done
+
 if [ ! -f "$KEY" ]; then
     line info "no NAS configured: nas-access setup"
 elif [ "$(file_mode "$KEY")" != 0600 ]; then

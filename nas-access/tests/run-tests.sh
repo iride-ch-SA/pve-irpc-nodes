@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
 # run-tests.sh — tests of nas-access with the real systemd, ssh-agent and a local sshd in the part of
-# the NAS. It writes /etc/nas-access, /usr/local/sbin/nas-access and /root/.ssh/authorized_keys: only on
+# the NAS. It writes /etc/nas-access, /usr/local, /usr/syno and /root/.ssh/authorized_keys: only on
 # a disposable machine, as root, with systemd running, openssh-server and expect installed.
 # Usage: DISPOSABLE=1 bash nas-access/tests/run-tests.sh   (SSHD=<path>: another sshd)
 set -u
 [ "${DISPOSABLE:-0}" = 1 ] || { echo "only on a disposable machine: set DISPOSABLE=1"; exit 2; }
-if [ -e /etc/nas-access ] || [ -e /root/.ssh/authorized_keys ]; then echo "not a clean machine"; exit 2; fi
+if [ -e /etc/nas-access ] || [ -e /root/.ssh/authorized_keys ] || [ -e /usr/syno ]; then echo "not a clean machine"; exit 2; fi
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 sshd=${SSHD:-/usr/sbin/sshd}
 t=$(mktemp -d); pass=0 fail=0
 cleanup() {
     systemctl stop nas-access.service test-nas.service 2>/dev/null
-    rm -rf "$t" /etc/nas-access /var/lib/nas-access /usr/local/sbin/nas-access /root/.ssh/authorized_keys
+    rm -rf "$t" /etc/nas-access /var/lib/nas-access /usr/local/sbin/nas-access /root/.ssh/authorized_keys \
+        /usr/syno /usr/local/lib/pve-irpc-nodes/nas-access-api.py
 }
 trap cleanup EXIT
 unset CLAUDECODE
 na=/usr/local/sbin/nas-access
 install -m 755 "$repo/nas-access/nas-access" "$na"
+install -D -m 644 "$repo/nas-access/api.py" /usr/local/lib/pve-irpc-nodes/nas-access-api.py
 ssh-keygen -q -t ed25519 -N '' -f "$t/hostkey"
 mkdir -p /run/sshd /root/.ssh; chmod 700 /root/.ssh
 printf '%s\n' "Port 2222" "ListenAddress 127.0.0.1" "HostKey $t/hostkey" "PermitRootLogin prohibit-password" \
@@ -63,6 +65,7 @@ cmd "locked after failed unlock" 1 '^locked' status
 
 cmd "read refused while locked" 77 'locked' run cat /etc/hostname
 cmd "unlock without terminal refused" 2 'terminal' unlock
+cmd "API refused while locked" 77 'locked' api list
 CLAUDECODE=1 cmd "unlock from Claude Code refused" 2 'reserved to the operator' unlock
 op "wrong passphrase" 1 'not unlocked' wrong y unlock 5m
 cmd "locked after wrong passphrase" 1 '^locked' status
@@ -74,9 +77,36 @@ cmd "exit code of the command" 7 '' run exit 7
 out=$(echo "echo from-stdin" | "$na" run sh -s); ok "standard input" 0 from-stdin $? "$out"
 out=$(SSH_AUTH_SOCK=/run/nas-access/agent.sock ssh-add -T /etc/nas-access/key.pub 2>&1); ok "key refused outside the NAS" 1 . $? "$out."
 
+cmd "API on another NAS" 2 'no DSM Web API' api list
+install -D -m 755 "$repo/nas-access/tests/fake-synowebapi" /usr/syno/bin/synowebapi
+mkdir -p /usr/syno/synoman/webapi
+cat > /usr/syno/synoman/webapi/SYNO.Core.Share.lib <<'EOF'
+{"SYNO.Core.Share": {"authLevel": 1, "maxVersion": 2, "minVersion": 1, "methods": {
+  "1": [{"list": {"grantable": true}}, {"set": {}}, {"delete": {}}], "2": [{"list": {}}]}},
+ "SYNO.Core.Share.Permission": {"maxVersion": 1, "minVersion": 1, "methods": {"1": ["list", "set"]}}}
+EOF
+cmd "API groups" 0 'SYNO.Core.Share 2' api list
+cmd "API list by words" 0 'write: set delete' api list share delete
+cmd "API without description" 0 'not described' api list undescribed
+cmd "API describe" 0 'api write SYNO.Core.Share set version=1' api describe SYNO.Core.Share
+cmd "unknown API: similar names" 2 'not on this NAS: SYNO.Core.Share' api describe SYNO.Core.share
+cmd "API read, latest version" 0 '"version": "2"' api read SYNO.Core.Share list
+cmd "API read, given version" 0 '"version": "1"' api read SYNO.Core.Share list version=1
+cmd "read refuses a writing method" 2 'not a reading method' api read SYNO.Core.Share set
+cmd "write refuses a reading method" 2 'is a reading method' api write SYNO.Core.Share list
+cmd "unknown method" 2 'has no method' api read SYNO.Core.Share get_nothing
+cmd "wrong version" 2 'versions 1' api write SYNO.Core.Share set version=2
+cmd "parameters reach the API unchanged" 0 "\"it's \\\$\(id\) ; x\"" api write SYNO.Core.Share set "name=it's \$(id) ; x" 'list=["a","b"]'
+cmd "API name with a command refused" 2 'not on this NAS|not an API name' api read 'SYNO.Core;id' list
+cmd "method given twice refused" 2 'not accepted' api read SYNO.Core.Share list method=delete
+cmd "API error" 1 'error 105: not permitted' api write SYNO.Core.Share delete name=x
+journalctl -t nas-access -o cat --no-pager | grep -q 'api write .*parameters: name list'; ok "parameter names logged" 0 . $? x
+! journalctl -t nas-access -o cat --no-pager | grep -q 'api write.*;'; ok "parameter values not logged" 0 . $? x
+
 "$na" run sleep 60 >/dev/null 2>"$t/err" & bg=$!; sleep 2
 cmd "lock" 0 '^locked' lock
 wait "$bg"; ok "lock closes the open connection" 77 'window ended' $? "$(cat "$t/err")"
+[ ! -e /run/nas-access/api.json ]; ok "API definitions gone" 0 . $? x
 ! pgrep -f 'ssh -F /dev/null' >/dev/null; ok "no ssh process left" 0 . $? x
 [ ! -e /run/nas-access ]; ok "agent socket gone" 0 . $? x
 

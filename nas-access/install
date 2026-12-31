@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# nas-access/install — installs the command in /usr/local/sbin. The NAS is configured afterwards by the
+# nas-access/install — installs the command, its helper for the DSM Web API and the skill for Claude
+# Code. The NAS is configured afterwards by the
 # operator with "nas-access setup", because the passphrase of the key is typed in a terminal.
 # Called by pin: pin install nas-access [--dry-run] [--yes] [--diff]
 # Codes: 0 done or nothing to do, 1 error, 2 precondition, 3 cancelled.
@@ -15,7 +16,7 @@ set -euo pipefail
 require_root || exit 2
 if [ -z "$S" ]; then
     fail=0
-    for c in systemctl systemd-run ssh ssh-add ssh-agent ssh-keygen ssh-keyscan ip logger; do
+    for c in systemctl systemd-run ssh ssh-add ssh-agent ssh-keygen ssh-keyscan ip logger python3; do
         command -v "$c" >/dev/null 2>&1 || { err "$c missing"; fail=1; }
     done
     [ "$fail" -eq 0 ] || exit 2
@@ -25,6 +26,8 @@ changes=0
 plan_file "$CMD_DST" "$CMD_SRC" "command $(shown "$CMD_DST")" || changes=1
 [ ! -e "$CMD_DST" ] || [ "$(file_mode "$CMD_DST")" = "0755" ] ||
     { item "mode    $(shown "$CMD_DST") 0755"; changes=1; }
+plan_file "$API_DST" "$API_SRC" "helper $(shown "$API_DST")" || changes=1
+plan_file "$SKILL_DST" "$SKILL_SRC" "skill for Claude Code $(shown "$SKILL_DST")" || changes=1
 if [ "$changes" -eq 0 ]; then
     echo "nas-access $(tool_version) already installed: no changes"
     exit 0
@@ -36,6 +39,10 @@ fi
 confirm "Proceed?" || { log "installation cancelled"; exit 3; }
 
 [ ! -e "$CMD_DST" ] || cmp -s "$CMD_DST" "$CMD_SRC" || backup_file "$CMD_DST"
+[ ! -e "$API_DST" ] || cmp -s "$API_DST" "$API_SRC" || backup_file "$API_DST"
+[ ! -e "$SKILL_DST" ] || cmp -s "$SKILL_DST" "$SKILL_SRC" || backup_file "$SKILL_DST"
+install_file "$API_SRC" "$API_DST" 0644
+install_file "$SKILL_SRC" "$SKILL_DST" 0644
 install_file "$CMD_SRC" "$CMD_DST" 0755
 log "nas-access $(tool_version) installed$(backup_where)"
 [ -f "$KEY" ] || echo "Next, in a terminal: nas-access setup --host <NAS address>"

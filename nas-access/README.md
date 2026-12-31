@@ -14,12 +14,15 @@ on the host would give that access to every session and every scheduled task of 
 - `nas-access unlock 30m` keeps the decrypted key in memory for 30 minutes at most;
 - at the end of the window, or with `nas-access lock`, the key is gone and open connections are closed.
 
-One NAS per host. Out of scope: mounting shares, backups, the web interface and Web API of the NAS.
+On a Synology NAS it also makes the DSM Web API usable through the same access, and tells the agent about
+it with a skill (see [DSM Web API](#dsm-web-api)).
+
+One NAS per host. Out of scope: mounting shares, backups, connections to the NAS over HTTPS.
 
 ## Requirements
 
 - Proxmox VE 9.x or Proxmox Backup Server 4.x, with `systemd-run`, `ip` and `logger` (present on every
-  host) and the Debian package `openssh-client`, checked by `pin install`.
+  host) and the Debian packages `openssh-client` and `python3`, checked by `pin install`.
 - A NAS with an SSH server reachable from the host and a user that can log in with a key.
 
 ## Installation
@@ -76,9 +79,49 @@ As with `ssh`, the words after `run` are joined and interpreted by the shell of 
 `unlock` and `setup` refuse to run without a terminal or from a session of Claude Code, so that the
 passphrase never goes through the agent. `lock` can be run by anyone who is root.
 
-**Reading and writing are not told apart** by this tool: a command is free text. Confirmation of each
-write is left to the permission prompts of Claude Code: do not add `nas-access run` to its allowed
-commands, nor to those of a `claude-task` task.
+**`run` does not tell reading from writing**: a command is free text. Confirmation of each
+write is left to the permission prompts of Claude Code: do not add `nas-access run` or
+`nas-access api write` to its allowed commands, nor to those of a `claude-task` task.
+
+## DSM Web API
+
+The API that the DSM web interface uses, called on the NAS itself with `synowebapi` over the same SSH
+access: no DSM account, password or token, and nothing works without the unlock.
+
+```sh
+nas-access api list                       # groups of APIs of this NAS
+nas-access api list share permission      # APIs that contain all the words, with their methods
+nas-access api describe SYNO.Core.Share   # versions, methods, exact calls
+nas-access api read SYNO.Core.Share list limit=100
+nas-access api write SYNO.Core.Share set name=<share> shareinfo='<JSON>'
+```
+
+- **Self-describing.** APIs, versions and methods come from the definition files of the NAS
+  (`/usr/syno/synoman/webapi`, `/var/packages/*/target/webapi`) and from `SYNO.API.Info`, so that they
+  match its DSM version and packages. They are read once per window and kept in `/run/nas-access` until
+  the lock. DSM does not describe the parameters.
+- **`read` and `write`.** `read` accepts only methods whose name starts with `get`, `list`, `info`,
+  `load`, `status`, `query`, `enum` or `count`, and refuses the others; `write` does the opposite. The
+  names are a convention of DSM, not a guarantee. API, method and version are checked before the call.
+- **Answer.** JSON on standard output; code `0` only if `success` is true, otherwise the error code with its
+  general meaning. A value that is not JSON is taken as a string; a string of digits needs `'"123"'`.
+- **Journal.** API, method, version and names of the parameters, not their values. The values are visible in
+  the process list of the NAS during the call: no passwords.
+
+### What the agent knows
+
+`pin install` puts a skill in `/root/.claude/skills/nas-access/SKILL.md`. Claude Code shows its description
+to the agent in every session of root ([documentation](https://code.claude.com/docs/en/skills)) and loads
+the rest when the task concerns the NAS: how to check the access and ask for the unlock, how to find and
+read the APIs, and that every change needs the current values saved, the operator's confirmation and a new
+read afterwards. The skill grants no permission. If the operator wants reads without a prompt during the
+window, the rule for the Claude Code settings is `Bash(nas-access api read *)`.
+
+Sources, unofficial, for the format of the definitions and the behaviour of `synowebapi`:
+[kwent/syno](https://github.com/kwent/syno),
+[nas-forum.com](https://www.nas-forum.com/forum/topic/79337-synowebapi-aidez-moi-%C3%A0-trouver-mon-erreur/),
+[synoforum.com](https://www.synoforum.com/threads/enable-disable-scheduled-tasks-using-the-cli.12955/) (a
+call with `success: true` and no effect). General error codes: Synology, *DSM Login Web API Guide*.
 
 ## How it works
 
@@ -111,13 +154,13 @@ Files: `/etc/nas-access/` (`config`, `key`, `key.pub`, `known_hosts`), written b
 ## Tests
 
 `tests/run-tests.sh` uses the real `systemd`, `ssh-agent` and a local `sshd`, on a disposable machine only.
-Fact, 2026-12-31, container with Ubuntu 24.04 (systemd 255, OpenSSH 9.6): 34 of 34 with `sshd` 9.6 and with
-`sshd` 8.2; `pin` cycle in the sandbox.
-Fact, 2026-12-31, Proxmox VE 9 node and Synology NAS with DSM 7.4.1: `setup`, `unlock`, `run id` as root,
-`lock`. Not yet tested there: the end of the window by itself, use by the agent, Proxmox Backup Server.
+Fact, 2026-12-31, container with Ubuntu 24.04 (systemd 255, OpenSSH 9.6): 0.2.0, 54 of 54, with a simulated
+`synowebapi`; 0.1.0, 34 of 34 with `sshd` 9.6 and with `sshd` 8.2; `pin` cycle in the sandbox.
+Fact, 2026-12-31, 0.1.0, Proxmox VE 9 node and Synology NAS with DSM 7.4.1: `setup`, `unlock`, `run id` as root,
+`lock`. Not yet tested there: the end of the window by itself, use by the agent, `api` commands, Proxmox Backup Server.
 
 ## Removal
 
-`pin uninstall nas-access` locks the access and removes command, configuration and key (the key without a
+`pin uninstall nas-access` locks the access and removes command, skill, configuration and key (the key without a
 backup). Then delete the line of the host from `authorized_keys` on the NAS and, if nothing else uses it,
 disable SSH.

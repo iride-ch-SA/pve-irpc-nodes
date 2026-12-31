@@ -20,6 +20,7 @@ ALIAS=nas
 DEFAULT_WINDOW=30m
 DEFAULT_MAX=4h
 LOCKED=77
+API_HELPER=/usr/local/lib/pve-irpc-nodes/nas-access-api.py
 
 usage() {
     cat <<EOF
@@ -36,7 +37,14 @@ For the operator and the agent:
   run <command...>    runs a command on the NAS; standard input is passed on
   lock                closes the access and every open connection
 
-Exit codes of run: those of the command; 255 connection failed; $LOCKED locked, or window ended meanwhile.
+DSM Web API of a Synology NAS, for the operator and the agent:
+  api list [<words>]  groups of APIs, or the APIs that contain all the words, with their methods
+  api describe <API>  versions, methods and the exact calls
+  api read <API> <method> [version=<n>] [<name>=<value>...]
+                      calls a reading method (get, list, info...); refuses the others
+  api write ...       the same for the methods that can change something
+
+Exit codes of run: those of the command; of api: 0 only if the API answers with success. Both: 255 connection failed; $LOCKED locked, or window ended meanwhile.
 EOF
 }
 
@@ -273,15 +281,96 @@ cmd_status() {
     return 1
 }
 
+# require_unlocked what: ends with code LOCKED if no window is open.
+require_unlocked() {
+    ! unlocked || return 0
+    journal "refused, locked: $1"
+    die "locked: the operator runs 'nas-access unlock' in a terminal outside Claude Code" "$LOCKED"
+}
+
+# quote text: text in single quotes for the shell of the NAS.
+quote() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
+
+# api_catalog: definitions of the APIs, read from the NAS once per window. In /run/nas-access: gone when locked.
+api_catalog() {
+    local rc=0
+    [ ! -s "$CATALOG" ] || return 0
+    nas_ssh sh -s > "$tmp/definitions" <<'EOF' || rc=$?
+[ -x /usr/syno/bin/synowebapi ] || exit 90
+find -L /usr/syno/synoman/webapi /var/packages/*/target/webapi -maxdepth 4 -type f \
+    \( -name '*.lib' -o -name '*.api' \) 2>/dev/null | while IFS= read -r f; do
+    printf '\n@@ %s\n' "$f"
+    cat "$f"
+done
+printf '\n@@ info\n'
+/usr/syno/bin/synowebapi --exec api=SYNO.API.Info method=query version=1 query=all 2>/dev/null
+exit 0
+EOF
+    [ "$rc" -ne 90 ] || die "no DSM Web API on this NAS (synowebapi missing): use nas-access run" 2
+    [ "$rc" -eq 0 ] || api_failed "$rc"
+    python3 -I "$API_HELPER" catalog < "$tmp/definitions" > "$tmp/catalog"
+    ! unlocked || install -m 600 "$tmp/catalog" "$CATALOG"
+}
+
+# api_failed code: the connection itself failed.
+api_failed() {
+    unlocked || die "the window ended during the command: check on the NAS what was carried out" "$LOCKED"
+    die "command on the NAS failed (code $1)" "$1"
+}
+
+cmd_api() {
+    local sub=${1:-} api method version="" p rc=0 line names=""
+    [ $# -eq 0 ] || shift
+    case "$sub:$#" in
+        list:*|describe:1) ;;
+        read:0|read:1|write:0|write:1) die "api $sub <API> <method> [<name>=<value>...]" 2 ;;
+        read:*|write:*) ;;
+        *) die "api list [<words>] | describe <API> | read|write <API> <method> [<name>=<value>...]" 2 ;;
+    esac
+    load_conf
+    require_unlocked "api $sub ${1:-}"
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    CATALOG=$RUN/api.json
+    api_catalog
+    case "$sub:$#" in
+        list:0) python3 -I "$API_HELPER" groups "$CATALOG"; return ;;
+        list:*|describe:*) python3 -I "$API_HELPER" "$sub" "$CATALOG" "$@"; return ;;
+    esac
+    api=$1 method=$2; shift 2
+    [[ $api =~ ^SYNO(\.[A-Za-z0-9_]+)+$ ]] || die "not an API name: $api" 2
+    [[ $method =~ ^[A-Za-z][A-Za-z0-9_]*$ ]] || die "not a method name: $method" 2
+    line=""
+    for p in "$@"; do
+        [[ $p =~ ^[A-Za-z_][A-Za-z0-9_.-]*= ]] || die "not in the form <name>=<value>: $p" 2
+        case "$p" in
+            version=*) version=${p#version=}; [[ $version =~ ^[1-9][0-9]?$ ]] || die "not a version: $version" 2 ;;
+            api=*|method=*|runner=*) die "${p%%=*} is not accepted as a parameter" 2 ;;
+            *) line+=" $(quote "$p")"; names+=" ${p%%=*}" ;;
+        esac
+    done
+    version=$(python3 -I "$API_HELPER" check "$CATALOG" "$sub" "$api" "$method" "$version")
+    # Values are not logged: they could be personal data.
+    journal "api $sub [$$]: $api $method version=$version, parameters:${names:- none}"
+    nas_ssh "/usr/syno/bin/synowebapi --exec api=$api method=$method version=$version$line" \
+        > "$tmp/answer" 2> "$tmp/messages" < /dev/null || rc=$?
+    journal "end [$$]: code $rc"
+    if [ "$rc" -eq 255 ] || ! unlocked; then
+        cat "$tmp/messages" >&2
+        api_failed "$rc"
+    fi
+    [ -s "$tmp/answer" ] || cp "$tmp/messages" "$tmp/answer"
+    python3 -I "$API_HELPER" answer < "$tmp/answer" && return 0
+    # What synowebapi said, without the line that repeats the parameters.
+    grep -v 'Exec WebAPI' "$tmp/messages" >&2 || true
+    return 1
+}
+
 cmd_run() {
     local rc=0
     [ "${1:-}" != -- ] || shift
     [ $# -gt 0 ] || die "run: no command" 2
     load_conf
-    if ! unlocked; then
-        journal "refused, locked: $*"
-        die "locked: the operator runs 'nas-access unlock' in a terminal outside Claude Code" "$LOCKED"
-    fi
+    require_unlocked "$*"
     journal "run [$$]: $*"
     nas_ssh "$@" || rc=$?
     journal "end [$$]: code $rc"
@@ -323,6 +412,7 @@ case "$cmd" in
     key)    load_conf; authorised_line ;;
     status) cmd_status ;;
     run)    cmd_run "$@" ;;
+    api)    cmd_api "$@" ;;
     lock)   cmd_lock ;;
     *) usage >&2; exit 2 ;;
 esac

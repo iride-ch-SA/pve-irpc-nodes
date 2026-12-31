@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+# fake-synowebapi — the part of DSM's synowebapi: prints the call it received as the data of the answer.
+import json
+import sys
+
+args = dict(a.split("=", 1) for a in sys.argv[2:])
+api, method, version = args.pop("api"), args.pop("method"), args.pop("version")
+params = {}
+for k, v in args.items():
+    try:
+        params[k] = json.loads(v)
+    except ValueError:
+        print(f"[Line 265] Not a json value: {v}", file=sys.stderr)
+        params[k] = v
+print(f"[Line 295] Exec WebAPI:  api={api}, version={version}, method={method}, param={json.dumps(params)}, runner=SYSTEM_ADMIN",
+      file=sys.stderr)
+if api == "SYNO.API.Info":
+    data = {"SYNO.API.Info": {"minVersion": 1, "maxVersion": 1}, "SYNO.Extra.Undescribed": {"minVersion": 1, "maxVersion": 4}}
+    answer = {"data": data, "httpd_restart": False, "success": True}
+elif method == "delete":
+    answer = {"error": {"code": 105}, "httpd_restart": False, "success": False}
+else:
+    answer = {"data": {"api": api, "method": method, "version": version, "params": params}, "httpd_restart": False, "success": True}
+print(json.dumps(answer, indent=3))
