@@ -165,7 +165,8 @@ export PIN_SYSROOT=$(mktemp -d); mkdir -p "$PIN_SYSROOT/root"
 ```
 
 `bash tests/pin-update-tests.sh` covers `pin update` with a temporary origin and `PIN_SYSROOT`: 22 cases
-passed, 2026-12-31, in a container (not on a node).
+passed, 2026-12-31, in a container. On a Proxmox VE 9 node, 2026-12-31: `pin update` from the previous
+`pin` (tools only listed), then again: two tools updated with one confirmation.
 
 ## Conventions
 
