@@ -16,8 +16,12 @@ usage() {
     cat <<'EOF'
 Usage: pin <command> [arguments]
 
-  update [--ref <tag|branch>]    update the clone to the latest tag (default branch
-                                 if there are no tags), or to the given ref
+  update [--ref <tag|branch>] [--no-tools] [--yes] [--diff]
+                                 update the clone to the latest tag (default branch if
+                                 there are no tags), or to the given ref, then the
+                                 installed tools that have a new version: one plan, one
+                                 confirmation
+  --no-tools                     update: only the clone; the tools with pin install <tool>
   list                           available tools
   status [<tool>]                one line per tool; with <tool>, every check
   install <tool> [--dry-run] [--yes] [--diff] [--update-lists] [tool options]
@@ -63,7 +67,7 @@ tools() {
 tool_conf() {
     # shellcheck disable=SC2034 # TOOL_NAME is part of the contract, not used here
     TOOL_NAME="" TOOL_VERSION="" TOOL_DESCRIPTION="" TOOL_PLATFORMS="" TOOL_DEPENDS_APT=""
-    TOOL_DEPENDS_TOOLS="" TOOL_REQUIRES_PVE=""
+    TOOL_DEPENDS_TOOLS="" TOOL_REQUIRES_PVE="" TOOL_UPDATE_OPTIONS=""
     # shellcheck source=/dev/null
     . "$PIN_ROOT/$1/tool.conf"
     # Older descriptors: TOOL_REQUIRES_PVE=<major> means TOOL_PLATFORMS="pve:<major>".
@@ -181,11 +185,14 @@ cmd_version() {
 }
 
 cmd_update() {
-    local ref="" target before t recorded
+    local ref="" target before tools=1
     while [ $# -gt 0 ]; do
         case "$1" in
             --ref) ref=${2:-}; [ -n "$ref" ] || { err "--ref without a value"; exit 2; }; shift 2 ;;
             --ref=*) ref=${1#--ref=}; shift ;;
+            --no-tools) tools=0; shift ;;
+            --yes|-y) PIN_YES=1; shift ;;
+            --diff) PIN_DIFF=1; shift ;;
             *) err "unknown option: $1"; exit 2 ;;
         esac
     done
@@ -219,16 +226,96 @@ cmd_update() {
     git_root checkout --quiet --detach "$target"
     if [ "$(current_commit)" = "$before" ]; then
         log "pin already up to date: $ref ($before)"
+    else
+        log "pin updated: $ref, $before -> $(current_commit)"
+    fi
+    # Tools step with the pin just checked out, not with this one, already in memory. An older pin
+    # (--ref) does not have it: then the tools are only listed.
+    if [ "$tools" -eq 1 ] && grep -q '^        update-tools)' "$PIN_ROOT/pin"; then
+        PIN_YES="$PIN_YES" PIN_DIFF="$PIN_DIFF" "$PIN_ROOT/pin" update-tools
+    else
+        outdated_tools | while read -r t recorded version; do
+            item "$t $recorded -> $version: pin install $t"
+        done
+    fi
+}
+
+# recorded_version <tool>: version recorded at the last installation, empty if none.
+recorded_version() {
+    [ ! -f "$PIN_STATE_DIR/$1" ] || sed -n 's/^version=//p' "$PIN_STATE_DIR/$1"
+}
+
+# outdated_tools: "<tool> <installed version> <version of the clone>" for the installed tools whose
+# version differs from the clone. A tool removed by hand (check code 1) is not brought back.
+outdated_tools() {
+    local t recorded rc
+    for t in $(tools); do
+        recorded=$(recorded_version "$t")
+        [ -n "$recorded" ] || continue
+        tool_conf "$t"
+        [ "$recorded" != "$TOOL_VERSION" ] || continue
+        rc=0
+        tool_env "$t" "$PIN_ROOT/$t/check" >/dev/null 2>&1 || rc=$?
+        [ "$rc" -ne 1 ] || continue
+        echo "$t $recorded $TOOL_VERSION"
+    done
+}
+
+# update_options <tool>: options of the last installation to give again: only those the tool lists in
+# TOOL_UPDATE_OPTIONS (flags without a value). The others are kept by the tool in its configuration, or
+# are for one run only.
+update_options() {
+    local o recorded
+    recorded=" $(sed -n 's/^options=//p' "$PIN_STATE_DIR/$1") "
+    tool_conf "$1"
+    for o in $TOOL_UPDATE_OPTIONS; do
+        case "$recorded" in *" $o "*) echo "$o" ;; esac
+    done
+}
+
+# cmd_update_tools: second part of pin update. Plan of every outdated tool, one confirmation, then pin
+# install of each; a failure does not stop the others. 0 done or nothing to do, 1 a tool failed,
+# 3 cancelled.
+cmd_update_tools() {
+    local list t recorded version out rc failed="" ready=()
+    require_root || exit 2
+    list=$(outdated_tools)
+    if [ -z "$list" ]; then
+        echo "Installed tools: no new version"
         return 0
     fi
-    log "pin updated: $ref, $before -> $(current_commit)"
-    # Installed tools with a new version: the files change only with pin install.
-    for t in $(tools); do
-        [ -f "$PIN_STATE_DIR/$t" ] || continue
-        recorded=$(sed -n 's/^version=//p' "$PIN_STATE_DIR/$t")
-        tool_conf "$t"
-        [ "$recorded" = "$TOOL_VERSION" ] || item "$t $recorded -> $TOOL_VERSION: pin install $t"
-    done
+    echo "Installed tools with a new version:"
+    while read -r t recorded version; do
+        echo "$t $recorded -> $version"
+        rc=0
+        # shellcheck disable=SC2046 # list of options
+        out=$("$PIN_ROOT/pin" install "$t" --dry-run $(update_options "$t") 2>&1 </dev/null) || rc=$?
+        # Tools of this same list are not missing dependencies: they are updated before.
+        printf '%s\n' "$out" | sed -e 1d -e '/^\[dry-run\]/d' -e '/already installed: no changes$/d' |
+            awk -v updated=" $(printf '%s\n' "$list" | cut -d' ' -f1 | tr '\n' ' ')" '
+                /^Missing dependencies:$/ { header = $0; next }
+                / \(pin tool\)$/ && index(updated, " " $1 " ") { next }
+                header != "" && /^  .*\)$/ { print header }
+                { header = ""; print }'
+        if [ "$rc" -eq 0 ]; then ready+=("$t"); else failed="$failed $t"; fi
+    done <<< "$list"
+    if [ "${#ready[@]}" -gt 0 ]; then
+        if ! confirm "Update ${ready[*]}?"; then
+            log "tools not updated; one at a time: pin install <tool>"
+            return 3
+        fi
+        for t in "${ready[@]}"; do
+            # shellcheck disable=SC2046 # list of options
+            PIN_YES=1 PIN_DIFF=0 "$PIN_ROOT/pin" install "$t" $(update_options "$t") > "$PIN_WORK/out" 2>&1 </dev/null || {
+                failed="$failed $t"
+                tail -n 15 "$PIN_WORK/out" | sed 's/^/  | /' >&2
+                continue
+            }
+            # After the plan, already shown: result, warnings and next steps.
+            sed -E -e 1d -e '/^  (new|update|remove|enable|mode|also) /d' "$PIN_WORK/out"
+        done
+    fi
+    [ -z "$failed" ] || { err "not updated:$failed"; return 1; }
 }
 
 cmd_list() {
@@ -364,6 +451,7 @@ main() {
     [ $# -eq 0 ] || shift
     case "$cmd" in
         update) cmd_update "$@" ;;
+        update-tools) cmd_update_tools ;;     # called by pin update
         list) cmd_list ;;
         status) cmd_status "$@" ;;
         install|uninstall) cmd_action "$cmd" "$@" ;;

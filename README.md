@@ -67,10 +67,10 @@ ln -sfn /opt/pve-irpc-nodes/pin /usr/local/sbin/pin
 
 | Command | Function |
 |---|---|
-| `pin update [--ref <tag\|branch>]` | `git fetch --tags` and checkout of the latest tag — of the default branch if the repository has no tags — or of the given ref; stops if the clone has local changes. Prints the old and new commit and, for each installed tool with a new version, the `pin install` to run |
+| `pin update [--ref <tag\|branch>] [--no-tools] [--yes] [--diff]` | `git fetch --tags` and checkout of the latest tag — of the default branch if the repository has no tags — or of the given ref; stops if the clone has local changes. Then updates the installed tools that have a new version: one plan, one confirmation. `--no-tools`: only the clone, listing the `pin install` to run |
 | `pin list` | available tools: name, version, description |
 | `pin status [<tool>]` | one line per tool, plus the checks that are not ok; with `<tool>`, every check and the data recorded at installation |
-| `pin install <tool> [--dry-run] [--yes] [--diff] [--update-lists] [options]` | platform and dependency check, then installation: one line per change and one confirmation; also the way to apply a tool update after `pin update` |
+| `pin install <tool> [--dry-run] [--yes] [--diff] [--update-lists] [options]` | platform and dependency check, then installation: one line per change and one confirmation; also updates a single tool after `pin update --no-tools` |
 | `pin uninstall <tool> [--dry-run] [--yes] [--diff] [options]` | removal, with backup; dependencies are left in place |
 | `pin version` | ref and commit of the clone |
 
@@ -108,9 +108,23 @@ terminal, confirmations are given with `--yes`, otherwise the operation is cance
   diverging (code `2`).
 - `pin uninstall` never removes dependencies: they may be used by other tools or by the operator.
 
-Updating a tool: `pin update`, then `pin status <tool>` (code `2` if the installed files differ from the
-new version), then `pin install <tool>`, which lists the files it replaces (`--diff` for the content)
-before asking.
+### Updating
+
+`pin update` updates the clone and then the tools installed on the node:
+
+- only tools installed through `pin` whose recorded version differs from the clone; nothing new is
+  installed, except dependencies a new version needs, shown in the plan. A tool removed by hand is not
+  brought back; files changed locally with the version unchanged are left to `pin status` and
+  `pin install <tool>`;
+- the plan of every tool is shown first (`--diff` for the content), then one confirmation. Refused, or
+  without a terminal and without `--yes`: the clone is updated, the tools are not (code `3`), and the
+  next `pin update` proposes them again;
+- a tool that fails does not stop the others: code `1`, with its name;
+- running services are not restarted: a tool that needs it says so (`claude-remote restart`).
+
+To choose tool by tool: `pin update --no-tools`, then `pin install <tool>`. The first time, on a node
+whose `pin` predates this behaviour (before 2026-12-31), `pin update` has to be run twice: the first run
+only updates `pin` itself.
 
 ### Tool contract
 
@@ -121,7 +135,9 @@ A tool is a sub-folder with `tool.conf` and three executables: `install`, `unins
   (for example `"pve:9 pbs:4"`; empty: any host); optional `TOOL_DEPENDS_APT`, the Debian packages the
   tool needs, and `TOOL_DEPENDS_TOOLS`, tools of this repository it needs (one level: their own
   `TOOL_DEPENDS_APT` is included in the plan, and they are installed with `pin install <tool> --yes`
-  after the single confirmation). The older `TOOL_REQUIRES_PVE=<major>` is still read as `TOOL_PLATFORMS="pve:<major>"`.
+  after the single confirmation). Optional `TOOL_UPDATE_OPTIONS`:
+  options of `install` without a value that `pin update` gives again if they were used at the last
+  installation (`--no-banner`); other choices must be kept by the tool in its configuration. The older `TOOL_REQUIRES_PVE=<major>` is still read as `TOOL_PLATFORMS="pve:<major>"`.
 - Optional executable `deps`, for dependencies that are not Debian packages: `deps check [options]`
   prints `ok|missing <name> <detail>` lines and returns `0` if everything is present, `1` if something
   is missing; `deps install [options]` installs what is missing and returns `0`, `1` on error, `2` if it
@@ -147,6 +163,9 @@ export PIN_SYSROOT=$(mktemp -d); mkdir -p "$PIN_SYSROOT/root"
 ./pin status <tool>; ./pin uninstall <tool> --yes; ./pin status <tool>
 ```
 
+`bash tests/pin-update-tests.sh` covers `pin update` with a temporary origin and `PIN_SYSROOT`: 22 cases
+passed, 2026-12-31, in a container (not on a node).
+
 ## Conventions
 
 - **One tool, one sub-folder** at the root, with its own `README.md` covering purpose, requirements,
@@ -161,7 +180,7 @@ export PIN_SYSROOT=$(mktemp -d); mkdir -p "$PIN_SYSROOT/root"
 - **Versions**: the repository is distributed from `main`, without release tags; each tool's
   `TOOL_VERSION` follows its own changes. `pin` still supports semantic tags `vX.Y.Z`: if any exist,
   `bootstrap.sh` and `pin update` prefer the latest one.
-- **Updates on nodes are manual**: a node changes only when someone runs `pin update` and
+- **Updates on nodes are manual**: a node changes only when someone runs `pin update` or
   `pin install <tool>` on it.
 - **Quality**: `shellcheck -x` with no findings on every script, run from the repository root.
 - **No persistent side effects beyond what a tool declares**: no timers, cron jobs or hooks unless they
