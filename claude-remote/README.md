@@ -146,8 +146,9 @@ Options: `--no-banner`, `--workdir <dir>` (default `/root/claude`), `--claude-bi
 `--claude-channel latest|stable|<version>` (only used if Claude Code is installed by `pin`), and the pin
 option `--update-lists`.
 An existing banner block is replaced in place by the current one. Installing or updating while
-claude-remote is running does not affect the running instance: `pin install` says so and
-`claude-remote restart` applies the new version.
+claude-remote is running does not affect the running instance. `pin install` asks for a
+`claude-remote restart`, which ends the sessions, only if the way the unit is started or the
+configuration changed; the other commands are new at once.
 
 Manual installation: copy `claude-remote` (0755) and `claude-remote.8` (0644) to the paths above, run
 `mandb -q`, and append `bashrc-block` to `/root/.bashrc` if the banner is wanted.
