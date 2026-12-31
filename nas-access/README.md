@@ -157,7 +157,7 @@ Files: `/etc/nas-access/` (`config`, `key`, `key.pub`, `known_hosts`), written b
 Fact, 2026-12-31, container with Ubuntu 24.04 (systemd 255, OpenSSH 9.6): 0.2.0, 54 of 54, with a simulated
 `synowebapi`; 0.1.0, 34 of 34 with `sshd` 9.6 and with `sshd` 8.2; `pin` cycle in the sandbox.
 Fact, 2026-12-31, 0.1.0, Proxmox VE 9 node and Synology NAS with DSM 7.4.1: `setup`, `unlock`, `run id` as root,
-`lock`. Not yet tested there: the end of the window by itself, use by the agent, `api` commands, Proxmox Backup Server.
+`lock`; 0.2.0: update with `pin update`, `api list`, `api describe`, `api read`. Not yet tested there: the end of the window by itself, use by the agent, `api write`, Proxmox Backup Server.
 
 ## Removal
 
