@@ -1,0 +1,42 @@
+# doc-lint: extended expressions (ERE, GNU grep), one per line, case-insensitive.
+# Empty lines and lines starting with # are ignored.
+
+# --- Italian: history and absences
+\binizialmente\b
+\b(in precedenza|precedentemente)\b
+\bnon( [[:alpha:]]+)? più($|[^[:alpha:] ]| ([^d]|d[^i]))
+(è|sono) stat[oaie] (rimoss|aggiunt|eliminat|introdott)[oaie]
+\bsi è (deciso|scelto|optato)\b
+\bversion[ei] precedent[ei]\b
+\ba differenza (di prima|della versione)\b
+# --- Italian: first and second person
+\b(abbiamo|noi|nostr[oaie])\b
+\b(puoi|devi|potete|dovete)\b
+# --- Italian: meta-commentary
+\bquest[oa] (pagina|sezione|guida|documento)\b
+\bcome (visto|detto|descritto) (sopra|in precedenza)\b
+\baggiornat[oaie] per\b
+# --- Italian: evaluations and generic warnings
+\b(facilmente|semplicemente)\b
+(^|[^o]|[^t]o) semplic[ei]\b
+\b(potent[ei]|robust[oaie]|elegant[ei]|flessibil[ei])\b
+^[[:space:]>*-]*(nota|attenzione|importante)[[:space:]*]*:
+
+# --- Italian and English: dates and test records
+\b(testato|provato|verificato|tested|verified) (il|on|in data) 
+\b(20[0-9]{2}-[01][0-9]-[0-3][0-9])\b
+# --- English: history and absences
+\b(initially|previously|originally)\b
+\bno longer\b
+\b(was|were|has been|have been) (removed|added|dropped|introduced)\b
+\bwe (decided|chose|opted)\b
+\b(previous|earlier) versions? of\b
+\b(unlike before|as before)\b
+# --- English: first and second person
+\b(we|our|you|your)\b
+# --- English: meta-commentary
+\bthis (page|section|guide|document)\b
+\bas (seen|mentioned|described) (above|earlier)\b
+# --- English: evaluations and generic warnings
+\b(easily|simply|powerful|simple|robust|elegant|flexible)\b
+^[[:space:]>*-]*(note|warning|important)[[:space:]*]*:
