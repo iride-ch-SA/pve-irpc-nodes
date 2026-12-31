@@ -83,6 +83,8 @@ mkdir -p /usr/syno/synoman/webapi
 cat > /usr/syno/synoman/webapi/SYNO.Core.Share.lib <<'EOF'
 {"SYNO.Core.Share": {"authLevel": 1, "maxVersion": 2, "minVersion": 1, "methods": {
   "1": [{"list": {"grantable": true}}, {"set": {}}, {"delete": {}}], "2": [{"list": {}}]}},
+ "SYNO.Demo.Secrets": {"maxVersion": 1, "minVersion": 1, "methods": {"1": ["list", "get_recovery_key", "export_recovery_key", "set_token"]}},
+ "SYNO.Demo.Token": {"maxVersion": 1, "minVersion": 1, "methods": {"1": ["get"]}},
  "SYNO.Core.Share.Permission": {"maxVersion": 1, "minVersion": 1, "methods": {"1": ["list", "set"]}}}
 EOF
 cmd "API groups" 0 'SYNO.Core.Share 2' api list
@@ -100,6 +102,19 @@ cmd "parameters reach the API unchanged" 0 "\"it's \\\$\(id\) ; x\"" api write S
 cmd "API name with a command refused" 2 'not on this NAS|not an API name' api read 'SYNO.Core;id' list
 cmd "method given twice refused" 2 'not accepted' api read SYNO.Core.Share list method=delete
 cmd "API error" 1 'error 105: not permitted' api write SYNO.Core.Share delete name=x
+cmd "method giving out a secret blocked" 2 'gives out a secret' api read SYNO.Demo.Secrets get_recovery_key
+cmd "the same among the writes" 2 'gives out a secret' api write SYNO.Demo.Secrets export_recovery_key
+cmd "API giving out a secret blocked" 2 'gives out a secret' api read SYNO.Demo.Token get
+cmd "setting a secret not blocked" 0 '"method"|smtp' api write SYNO.Demo.Secrets set_token
+cmd "blocked methods described as such" 0 'blocked, gives out a secret: get_recovery_key' api describe SYNO.Demo.Secrets
+out=$("$na" api read SYNO.Demo.Secrets list 2>"$t/err")
+! grep -q S3CRET <<< "$out"; ok "no secret in the answer" 0 . $? "$out"
+[ "$(jq -r '[.data | .device_list[0].host, .device_list[0].backup_type, (.config | fromjson | .smtp.port), .settings[1].value,
+    .password_min_length, .password_expired, .passwd_last_change, .volume_sid] | join(" ")' <<< "$out")" = "pc1 2 587 blue 8 false 2026-01-01 S-1-5" ]
+ok "the rest unchanged" 0 . $? "$out"
+ok "hidden fields named" 0 'agent_token.*loginToken' 0 "$(cat "$t/err")"
+cmd "hidden value not written back" 2 'overwrite the secret' api write SYNO.Core.Share set 'x={"a":"[hidden by nas-access]"}'
+[ -z "$(ls -d /run/nas-access/tmp.* 2>/dev/null)" ]; ok "no answer left behind" 0 . $? x
 journalctl -t nas-access -o cat --no-pager | grep -q 'api write .*parameters: name list'; ok "parameter names logged" 0 . $? x
 ! journalctl -t nas-access -o cat --no-pager | grep -q 'api write.*;'; ok "parameter values not logged" 0 . $? x
 

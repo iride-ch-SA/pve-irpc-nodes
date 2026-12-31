@@ -68,7 +68,13 @@ touching network, firewall, SSH, users, storage, shutdown or updates: they can c
 - Reading and writing methods are told apart by their name, a convention of DSM and not a guarantee.
 - Most `SYNO.Core.*` APIs are not documented by Synology. Do not try methods at random: if the
   meaning of a method or parameter is not clear, say so.
-- Never put passwords or keys in a command: the operator sets them in DSM. Leave serial numbers, keys and
-  other secrets in the answers out of reports.
+- Secrets in the answers are replaced by `[hidden by nas-access]`, and methods that give out a secret are
+  blocked. Do not look for them another way (`synowebapi` or files through `nas-access run`): if one is
+  needed, the operator reads it in DSM. Fields are recognised by name, so one can escape: if you see a
+  secret, do not repeat or store it, and tell the operator the API and the field.
+- Never write a hidden value back: send only the parameters that change. If a method wants the whole
+  configuration, secret included, leave that change to the operator.
+- Never put passwords or keys in a command: the operator sets them in DSM. Leave serial numbers out of
+  reports. `nas-access run` hides nothing: avoid printing files that contain secrets.
 - Do not read the content of shared folders unless asked.
 - When the work is finished, run `nas-access lock` and tell the operator.

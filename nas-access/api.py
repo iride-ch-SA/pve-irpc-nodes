@@ -8,6 +8,18 @@ import sys
 
 # Names of methods that only read, by the naming convention of DSM. Everything else is a write.
 READ = re.compile(r"^(get|list|info|load|status|query|enum|count)", re.I)
+# Methods that hand out a secret, by method name or by the last part of the API name.
+SECRET_METHOD = re.compile(r"token|secret|pass_?phrase|credential|qr_?code|(recovery|private|machine|encryption|stm)_?key", re.I)
+SECRET_API = re.compile(r"(token|credential|passphrase|machinekey|\.otp)$", re.I)
+HANDS_OUT = re.compile(r"get|export|download|show|list", re.I)
+# Fields of the answers that hold a secret, on the name in lower case with underscores.
+SECRET_FIELD = re.compile(
+    r"token|secret|pass_?phrase|recovery_?key|private_?key"
+    r"|(^|_)(password|passwd|passcode|pwd|pass|pw|cookie|credentials?|otp|_sid|(ro|rw)?community|sess(ion)?_?id"
+    r"|(access|api|app|auth|privacy|encryption|encrypt|crypt|machine|license|shared|preshared|pre_shared|ssh|rsa|wep|wpa|vault|unlock|volume)_?key|psk)s?$")
+SECRET_TEXT = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]+")
+SECRET_IN_URL = re.compile(r"([?&;][\w-]*(?:token|passwd|password|passphrase|secret|_sid)=)[^&;\s\"']+", re.I)
+HIDDEN = "[hidden by nas-access]"
 # Synology DSM Login Web API Guide, common error codes.
 ERRORS = {
     100: "unknown error", 101: "missing api, method or version", 102: "the API does not exist",
@@ -109,6 +121,9 @@ def describe(apis, name):
         for kind, sel in (("read", [n for n in names if READ.match(n)]),
                           ("write", [n for n in names if not READ.match(n)])):
             for n in sel:
+                if hands_out_secret(name, n):
+                    print(f"    blocked, gives out a secret: {n}")
+                    continue
                 print(f"    nas-access api {kind} {name} {n} version={v}")
     if not a["methods"]:
         print("  methods not described on the NAS")
@@ -118,6 +133,54 @@ def describe(apis, name):
     print("Parameters are not described by DSM: read the current values first, they usually have the same names.")
 
 
+def hands_out_secret(name, method):
+    return bool(SECRET_METHOD.search(method) or SECRET_API.search(name)) and bool(
+        READ.match(method) or HANDS_OUT.search(method))
+
+
+def field(name):
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower()
+
+
+def is_secret(name):
+    return isinstance(name, str) and bool(SECRET_FIELD.search(field(name)))
+
+
+def hide(value, secret, name, hidden):
+    """Copy of value with the secrets replaced; their field names are added to the set hidden."""
+    if isinstance(value, dict):
+        # {"name": "password", "value": "..."}: the field is named by its neighbour.
+        named = any(is_secret(value.get(k)) for k in ("name", "key", "id", "field"))
+        return {k: hide(v, is_secret(k) or (named and k in ("value", "val", "data")), k, hidden) for k, v in value.items()}
+    if isinstance(value, list):
+        return [hide(v, secret, name, hidden) for v in value]
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (int, float)):
+        # Small numbers are switches, lengths and dates of a policy, not secrets.
+        if not secret or abs(value) < 100000:
+            return value
+        hidden.add(name)
+        return HIDDEN
+    if value and (secret or SECRET_TEXT.search(value)):
+        hidden.add(name)
+        return HIDDEN
+    if value[:1] in ("{", "["):
+        try:
+            inner = json.loads(value)
+        except ValueError:
+            pass
+        else:
+            found = set()
+            clean = hide(inner, False, name, found)
+            hidden |= found
+            return json.dumps(clean, ensure_ascii=False) if found else value
+    clean = SECRET_IN_URL.sub(lambda m: m.group(1) + HIDDEN, value)
+    if clean != value:
+        hidden.add(name)
+    return clean
+
+
 def check(apis, kind, name, method, version):
     """Checks a call against the catalog and prints the version to use."""
     a = known(apis, name)
@@ -125,6 +188,8 @@ def check(apis, kind, name, method, version):
         stop(f"{method} is not a reading method: with the operator's confirmation, nas-access api write", 2)
     if kind == "write" and READ.match(method):
         stop(f"{method} is a reading method: nas-access api read", 2)
+    if hands_out_secret(name, method):
+        stop(f"{name} {method} gives out a secret: blocked, the operator reads it in DSM", 2)
     if not a["methods"]:
         print(version or a["max"])
         return
@@ -140,7 +205,10 @@ def answer():
     data = first_json(sys.stdin.read())
     if not isinstance(data, dict):
         stop("synowebapi gave no JSON answer")
-    print(json.dumps(data, indent=1, ensure_ascii=False))
+    hidden = set()
+    print(json.dumps(hide(data, False, "", hidden), indent=1, ensure_ascii=False))
+    if hidden:
+        print("nas-access: secrets hidden in the fields: " + ", ".join(sorted(hidden)), file=sys.stderr)
     if data.get("success") is not True:
         error = data.get("error")
         code = error.get("code") if isinstance(error, dict) else None

@@ -17,6 +17,16 @@ print(f"[Line 295] Exec WebAPI:  api={api}, version={version}, method={method}, 
 if api == "SYNO.API.Info":
     data = {"SYNO.API.Info": {"minVersion": 1, "maxVersion": 1}, "SYNO.Extra.Undescribed": {"minVersion": 1, "maxVersion": 4}}
     answer = {"data": data, "httpd_restart": False, "success": True}
+elif api == "SYNO.Demo.Secrets":
+    data = {
+        "device_list": [{"agent_token": "S3CRET-1", "host": "pc1", "loginToken": "S3CRET-2", "backup_type": 2}],
+        "config": "{\"smtp\": {\"passwd\": \"S3CRET-3\", \"port\": 587}}",
+        "settings": [{"key": "password", "value": "S3CRET-4"}, {"key": "color", "value": "blue"}],
+        "url": "https://example.org/hook?channel=5&token=S3CRET-5",
+        "pem": "-----BEGIN PRIVATE KEY-----\nS3CRET-6",
+        "password_min_length": 8, "password_expired": False, "passwd_last_change": "2026-01-01", "volume_sid": "S-1-5",
+    }
+    answer = {"data": data, "httpd_restart": False, "success": True}
 elif method == "delete":
     answer = {"error": {"code": 105}, "httpd_restart": False, "success": False}
 else:

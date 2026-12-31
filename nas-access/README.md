@@ -103,6 +103,11 @@ nas-access api write SYNO.Core.Share set name=<share> shareinfo='<JSON>'
 - **`read` and `write`.** `read` accepts only methods whose name starts with `get`, `list`, `info`,
   `load`, `status`, `query`, `enum` or `count`, and refuses the others; `write` does the opposite. The
   names are a convention of DSM, not a guarantee. API, method and version are checked before the call.
+- **Secrets.** Methods that give out a secret (recovery keys, tokens, credentials) are blocked, and in the
+  answers the values of fields named as passwords, tokens, secrets or keys become `[hidden by nas-access]`,
+  also inside JSON kept as text and in URLs; the names of the hidden fields go to standard error. `write`
+  refuses a parameter that contains a hidden value, which would overwrite the real one. Recognition is by
+  name: a secret in a field with an unusual name is shown. `nas-access run` hides nothing.
 - **Answer.** JSON on standard output; code `0` only if `success` is true, otherwise the error code with its
   general meaning. A value that is not JSON is taken as a string; a string of digits needs `'"123"'`.
 - **Journal.** API, method, version and names of the parameters, not their values. The values are visible in
@@ -154,10 +159,11 @@ Files: `/etc/nas-access/` (`config`, `key`, `key.pub`, `known_hosts`), written b
 ## Tests
 
 `tests/run-tests.sh` uses the real `systemd`, `ssh-agent` and a local `sshd`, on a disposable machine only.
-Fact, 2026-12-31, container with Ubuntu 24.04 (systemd 255, OpenSSH 9.6): 0.2.0, 54 of 54, with a simulated
+Fact, 2026-12-31, container with Ubuntu 24.04 (systemd 255, OpenSSH 9.6): 0.3.0, 64 of 64, with a simulated
 `synowebapi`; 0.1.0, 34 of 34 with `sshd` 9.6 and with `sshd` 8.2; `pin` cycle in the sandbox.
 Fact, 2026-12-31, 0.1.0, Proxmox VE 9 node and Synology NAS with DSM 7.4.1: `setup`, `unlock`, `run id` as root,
-`lock`; 0.2.0: update with `pin update`, `api list`, `api describe`, `api read`. Not yet tested there: the end of the window by itself, use by the agent, `api write`, Proxmox Backup Server.
+`lock`; 0.2.0: update with `pin update`, `api list`, `api describe`, `api read`,
+also by the agent, in an attended session. Not yet tested there: 0.3.0 (secrets), the end of the window by itself, `api write`, Proxmox Backup Server.
 
 ## Removal
 

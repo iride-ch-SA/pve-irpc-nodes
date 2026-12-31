@@ -43,6 +43,7 @@ DSM Web API of a Synology NAS, for the operator and the agent:
   api read <API> <method> [version=<n>] [<name>=<value>...]
                       calls a reading method (get, list, info...); refuses the others
   api write ...       the same for the methods that can change something
+                      Secrets in the answers are hidden, methods that give them out are blocked
 
 Exit codes of run: those of the command; of api: 0 only if the API answers with success. Both: 255 connection failed; $LOCKED locked, or window ended meanwhile.
 EOF
@@ -329,7 +330,8 @@ cmd_api() {
     esac
     load_conf
     require_unlocked "api $sub ${1:-}"
-    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    # In /run/nas-access, never on disk: an answer can contain secrets until they are hidden.
+    tmp=$(mktemp -d -p "$RUN"); trap 'rm -rf "$tmp"' EXIT
     CATALOG=$RUN/api.json
     api_catalog
     case "$sub:$#" in
@@ -343,6 +345,8 @@ cmd_api() {
     for p in "$@"; do
         [[ $p =~ ^[A-Za-z_][A-Za-z0-9_.-]*= ]] || die "not in the form <name>=<value>: $p" 2
         case "$p" in
+            *"[hidden by nas-access]"*)
+                die "${p%%=*} contains a hidden value: writing it back would overwrite the secret on the NAS" 2 ;;
             version=*) version=${p#version=}; [[ $version =~ ^[1-9][0-9]?$ ]] || die "not a version: $version" 2 ;;
             api=*|method=*|runner=*) die "${p%%=*} is not accepted as a parameter" 2 ;;
             *) line+=" $(quote "$p")"; names+=" ${p%%=*}" ;;
@@ -355,7 +359,7 @@ cmd_api() {
         > "$tmp/answer" 2> "$tmp/messages" < /dev/null || rc=$?
     journal "end [$$]: code $rc"
     if [ "$rc" -eq 255 ] || ! unlocked; then
-        cat "$tmp/messages" >&2
+        cat "$tmp/messages" 2>/dev/null >&2 || true
         api_failed "$rc"
     fi
     [ -s "$tmp/answer" ] || cp "$tmp/messages" "$tmp/answer"
