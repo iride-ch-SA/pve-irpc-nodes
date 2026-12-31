@@ -1,0 +1,33 @@
+# Checks docs/wiki and CHANGELOG.md, then copies docs/wiki to the wiki of the repository.
+# The wiki must exist: enabled in the settings, first page created from the web.
+# Pages edited or added from the web are overwritten or removed.
+name: wiki
+on:
+  push:
+    branches: [main]
+    paths: ['docs/wiki/**', 'CHANGELOG.md', 'scripts/doc-lint*', '.github/workflows/wiki-publish.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: wiki
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check
+        run: bash scripts/doc-lint.sh docs/wiki CHANGELOG.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          git clone --quiet "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.wiki.git" "$RUNNER_TEMP/wiki"
+          rsync -a --delete --exclude=.git docs/wiki/ "$RUNNER_TEMP/wiki/"
+          cd "$RUNNER_TEMP/wiki"
+          git add -A
+          if git diff --cached --quiet; then echo "wiki already up to date"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet -m "From ${GITHUB_SHA::7}"
+          git push --quiet

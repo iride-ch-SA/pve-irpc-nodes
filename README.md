@@ -185,10 +185,11 @@ passed, 2026-12-31, in a container. On a Proxmox VE 9 node, 2026-12-31: `pin upd
 - **Updates on nodes are manual**: a node changes only when someone runs `pin update` or
   `pin install <tool>` on it.
 - **Wiki and changelog.** The [wiki](https://github.com/iride-ch-SA/pve-irpc-nodes/wiki) describes the
-  current state across the tools: commands, configuration, files on the host. A change with an observable
-  effect adds an entry to [`CHANGELOG.md`](CHANGELOG.md) in the same commit; after the push,
-  `scripts/doc-stale.sh <wiki clone>` lists the wiki pages to review and `scripts/doc-lint.sh <wiki clone>`
-  checks them before they are published.
+  current state across the tools: commands, configuration, files on the host. Its pages are edited in
+  `docs/wiki/`, not from the web: a push to `main` checks and publishes them. A change with an observable
+  effect updates [`CHANGELOG.md`](CHANGELOG.md) and the pages involved in the same commit.
+  `scripts/doc-stale.sh docs/wiki` lists the pages to review, `scripts/doc-lint.sh docs/wiki CHANGELOG.md`
+  checks them.
 - **Quality**: `shellcheck -x` with no findings on every script, run from the repository root.
 - **No persistent side effects beyond what a tool declares**: no timers, cron jobs or hooks unless they
   are the purpose of the tool and documented in its README.
