@@ -1,4 +1,4 @@
-<!-- doc-source: 68ef311 */install */uninstall */common.sh nas-access/nas-access lib/common.sh -->
+<!-- doc-source: 96c3cba */install */uninstall */common.sh nas-access/nas-access lib/common.sh -->
 Commands are installed in `/usr/local/sbin` with mode `0755`.
 
 ## Common paths
