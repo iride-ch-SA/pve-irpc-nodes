@@ -9,6 +9,13 @@ t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/bin" "$t/units" "$t/etc" "$t/work"
 ln -s "$here/fake-systemctl" "$t/bin/systemctl"; ln -s "$here/fake-systemctl" "$t/bin/systemd-run"
 printf '#!/bin/sh\nexit 1\n' > "$t/bin/pgrep"; printf '#!/bin/sh\n' | tee "$t/bin/logger" > "$t/bin/sleep"
+# curl answers unless $t/offline holds a number of failures still to come.
+cat > "$t/bin/curl" <<EOT
+#!/bin/sh
+[ -e "$t/offline" ] || exit 0
+n=\$(cat "$t/offline"); [ "\$n" -gt 0 ] || { rm "$t/offline"; exit 0; }
+echo \$((n - 1)) > "$t/offline"; exit 6
+EOT
 chmod +x "$t"/bin/*
 export PATH="$t/bin:$PATH" FAKE_UNITS="$t/units" FAKE_ETC="$t/etc" FAKE_CLAUDE_STATE="$t/state" CLAUDE_REMOTE_DEFAULTS="$t/defaults"
 printf 'logged=true\nend=2099-01-01T00:00:00.000Z\norg=o\norgname=o\nmode=normal\n' > "$t/state"
@@ -64,6 +71,13 @@ old=$(($(date +%s) + 7000)); echo "$old" > "$V/deadline"
 run "boot before the deadline: started" 0 'stops in 1 h 5' start --boot
 is "boot keeps the deadline" "^$old\$" "$(cat "$V/deadline")"
 "$cr" stop > /dev/null
+echo 3 > "$t/offline"; run "boot waits for the network" 0 'started' start --boot
+"$cr" stop > /dev/null
+echo 999 > "$t/offline"; run "boot without network: failure, for another attempt" 1 'No answer' start --boot
+is "not started without network" '^no$' "$(there "$t/units/claude-remote")"; rm "$t/offline"
+echo 4 > "$t/dies"; run "boot: ended shortly after the start" 1 'another attempt' start --boot
+is "no timer left" '^no$' "$(there "$t/units/claude-remote-stop.timer")"
+is "deadline kept for the next attempt" "^$old\$" "$(cat "$V/deadline")"
 echo garbage > "$V/deadline"; run "unreadable deadline counts as passed" 0 'Not started at boot' start --boot
 run "start by the operator clears an old deadline" 0 'time limit: none' start
 "$cr" stop > /dev/null

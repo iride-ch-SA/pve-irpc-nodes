@@ -11,7 +11,13 @@ if [ "$(basename "$0")" = systemd-run ]; then
     exit 0
 fi
 case "$1" in
-    is-active) [ -e "$FAKE_UNITS/${*: -1}" ] ;;
+    is-active)
+        # $FAKE_UNITS/../dies: number of calls after which the unit has ended.
+        if [ "${*: -1}" = claude-remote ] && [ -e "$FAKE_UNITS/../dies" ]; then
+            n=$(cat "$FAKE_UNITS/../dies"); echo $((n - 1)) > "$FAKE_UNITS/../dies"
+            [ "$n" -gt 0 ] || rm -f "$FAKE_UNITS/claude-remote" "$FAKE_UNITS/../dies"
+        fi
+        [ -e "$FAKE_UNITS/${*: -1}" ] ;;
     stop) rm -f "$FAKE_UNITS/$2" ;;
     enable) mkdir -p "$FAKE_ETC/multi-user.target.wants"; ln -sf "$FAKE_ETC/$3" "$FAKE_ETC/multi-user.target.wants/$3" ;;
     *) ;;

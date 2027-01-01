@@ -86,7 +86,8 @@ claude-remote autostart on        # start at boot; off by default
 - A restart or a reboot does not extend the limit. With the start at boot on, a reboot before the date
   starts Remote Control for the time left; after it, it stays off until the operator runs `start`.
 - `autostart on` writes and enables `claude-remote-boot.service`, which runs `claude-remote start --boot`
-  once the network is up, with up to 10 attempts a minute apart. It acts at boot only: Claude Code ends
+  at boot. It waits up to 5 minutes for an answer of `api.anthropic.com`, checks that Remote Control is
+  still running after a minute, and otherwise tries again after a minute. It acts at boot only: Claude Code ends
   Remote Control after about 10 minutes without network
   ([documentation](https://code.claude.com/docs/en/remote-control)), and nothing restarts it then.
 - The banner shows the time left. The red warning of the start at boot is there also with `--no-banner`.
@@ -205,7 +206,7 @@ and the closing line).
 ## Tests
 
 Facts, 2027-01-01, version 0.8.0, container without Proxmox: `tests/control-tests.sh` (fake `systemctl`,
-`systemd-run` and Claude Code), 99 cases passed: time limit, start at boot before and after the limit,
+`systemd-run` and Claude Code), 105 cases passed: time limit, start at boot before and after the limit,
 refusals to the agent, password, hooks, settings of Claude Code kept and restored; `pin` cycle in the
 sandbox.
 

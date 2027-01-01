@@ -362,6 +362,26 @@ remote_dialog_seen() {
     grep -q '"remoteDialogSeen": *true' "$CLAUDE_REMOTE_CONFIG" 2>/dev/null
 }
 
+# wait_network: up to 5 minutes for an answer of the Anthropic service. network-online.target can be
+# reached before the name resolution and the route work, and Claude Code then exits at once.
+wait_network() {
+    local i
+    for ((i = 0; i < 60; i++)); do
+        ! curl -s -o /dev/null -m 5 https://api.anthropic.com/ || return 0
+        sleep 5
+    done
+    return 1
+}
+
+# stays_up seconds: 0 if the unit is still running after that time.
+stays_up() {
+    local i
+    for ((i = 0; i < $1; i += 5)); do
+        sleep 5
+        systemctl is-active --quiet "$UNIT" || return 1
+    done
+}
+
 # start [--for time | --boot | --keep]: --boot and --keep (restart) leave the deadline as it is.
 start() {
     local others mode=new secs="" d max=$CLAUDE_REMOTE_MAX_TIME
@@ -384,6 +404,7 @@ start() {
             echo "Not started at boot: the $(limit_text). The operator starts it again with: claude-remote start"
             return 0
         fi
+        wait_network || { echo "No answer from api.anthropic.com: not started, another attempt follows."; return 1; }
     elif [ "$mode" = new ]; then
         operator_only start || return 2
         password_gate start || return 2
@@ -417,6 +438,12 @@ start() {
         -E PATH="$(dirname "$CLAUDE_REMOTE_BIN"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
         /usr/bin/dtach -N "$SOCK" -z -r winch "$CLAUDE_REMOTE_BIN" remote-control
     sleep 2
+    # At boot nobody is looking: a failure here makes systemd run this again after a minute.
+    if [ "$mode" = boot ] && ! stays_up 60; then
+        disarm
+        echo "Remote Control ended within a minute from the start: another attempt follows."
+        return 1
+    fi
     if systemctl is-active --quiet "$UNIT"; then
         echo "claude-remote started: connect from claude.ai/code or the Claude app."
         limit_text
