@@ -220,7 +220,9 @@ command with a variable or `$(...)`. Now the hook reads the command itself. At t
 reboot Remote Control ended 8 seconds after the start, with the network not ready yet (inference, probability
 high): the start at boot now waits for it. At the next reboot it waited 11 seconds, started with the same
 limit and was still running, with the two earlier sessions. A limit of 2 minutes stopped it on time; the
-reboot after that did not start it. Not yet tested: Proxmox Backup Server, the password on a node.
+reboot after that did not start it. With an operator password: `limit`,
+`autostart on`, `restart` and `start` asked it once and refused a wrong one; `stop`, `autostart off` and the start
+at boot did not ask it. Not yet tested: Proxmox Backup Server.
 
 Facts, 2026-12-20, on a Proxmox VE 9.3 node:
 
