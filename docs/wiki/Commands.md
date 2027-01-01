@@ -1,4 +1,4 @@
-<!-- doc-source: 8ca6017 claude-remote/claude-remote claude-task/claude-task claude-task/claude-task-new mail-relay/mail-relay nas-access/nas-access qga-ps/qga-ps qga-sh/qga-sh -->
+<!-- doc-source: 73911a2 claude-remote/claude-remote claude-task/claude-task claude-task/claude-task-new mail-relay/mail-relay nas-access/nas-access qga-ps/qga-ps qga-sh/qga-sh -->
 `claude-env` installs no command; `glow` is the command of the Debian package.
 
 ## claude-remote

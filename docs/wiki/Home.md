@@ -1,4 +1,4 @@
-<!-- doc-source: 8ca6017 README.md bootstrap.sh */tool.conf -->
+<!-- doc-source: 73911a2 bootstrap.sh */tool.conf -->
 `pve-irpc-nodes` provides command-line tools for Proxmox VE nodes and Proxmox Backup Server hosts. The `pin` command installs, checks, updates and removes them.
 
 ## Tools

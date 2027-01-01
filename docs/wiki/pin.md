@@ -1,4 +1,4 @@
-<!-- doc-source: 8ca6017 pin lib/common.sh bootstrap.sh */deps */tool.conf -->
+<!-- doc-source: 73911a2 pin lib/common.sh bootstrap.sh */deps */tool.conf -->
 `pin` is a symlink in `/usr/local/sbin` to `/opt/pve-irpc-nodes/pin`. It runs the `install`, `uninstall` and `check` scripts of each tool folder.
 
 ## Commands
