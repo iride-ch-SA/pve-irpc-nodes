@@ -10,7 +10,7 @@ export CLAUDE_TASK_TEST=1 CLAUDE_TASK_WORKDIR="$t/claude" CLAUDE_TASK_STATE="$t/
     CLAUDE_TASK_UNITS="$t/units" CLAUDE_TASK_SHARE="$here/.." CLAUDE_TASK_DEFAULTS="$t/defaults" \
     CLAUDE_TASK_LOCAL_RULES="$t/local-rules" CLAUDE_TASK_RUNDIR="$t/run" \
     CLAUDE_TASK_SYSTEMCTL="$here/fake-systemctl" CLAUDE_TASK_CLAUDE="$here/fake-claude" \
-    CLAUDE_TASK_SENDMAIL="$here/fake-sendmail" FAKE_DIR="$t/fake"
+    CLAUDE_TASK_SENDMAIL="$here/fake-sendmail" FAKE_DIR="$t/fake" CLAUDE_TASK_CALLER=operator
 W="$CLAUDE_TASK_WORKDIR"
 mkdir -p "$W/OKF" "$W/TASKS/scripts" "$t/fake" "$t/units"
 git -C "$W/OKF" init -q && echo "# log" > "$W/OKF/log.md" &&
@@ -43,6 +43,9 @@ task weekly 'schedule: "Mon *-*-* 07:15"' 'description: weekly disk check'
 run "add recurring task" 0 'registered: next run' add weekly --yes
 expect "units written" 0 'OnCalendar=Mon \*-\*-\* 07:15' 0 "$(cat "$t/units/claude-task-weekly.timer")"
 expect "timer enabled" 0 'enable --now claude-task-weekly.timer' 0 "$(cat "$t/fake/systemctl")"
+for c in add enable run; do CLAUDE_TASK_CALLER=agent run "$c refused to the agent" 2 'reserved to the operator' "$c" weekly; done
+CLAUDE_TASK_CALLER=agent run "list allowed to the agent" 0 'weekly' list
+CLAUDE_TASK_CALLER="" CLAUDECODE=1 run "agent detected from its environment" 2 'reserved to the operator' run weekly
 run "until beyond 30 days refused" 2 'beyond 30 days' add weekly --yes --until "$(date -d '+40 days' '+%Y-%m-%d %H:%M')"
 login_in '+5 days'
 run "login ending before the task: refused without a terminal" 2 'renew the login' add weekly --yes

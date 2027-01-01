@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 ENV = os.environ.get
 # Paths; the environment overrides are for tests only.
 WORKDIR = ENV("CLAUDE_TASK_WORKDIR", "/root/claude")
@@ -101,6 +101,40 @@ class Failure(Exception):
 
 def die(msg, code=2):
     raise Failure(msg, code)
+
+
+def from_claude():
+    """True if this command descends from Claude Code or from a unit that runs it. The agent is root:
+    this stops its mistakes and initiatives, not a deliberate bypass."""
+    caller = ENV("CLAUDE_TASK_CALLER")      # tests only
+    if caller:
+        return caller == "agent"
+    if ENV("CLAUDECODE"):
+        return True
+    try:
+        with open("/proc/self/cgroup") as f:
+            if re.search(r"/claude-(remote|task-[^/]*)\.(service|scope)", f.read()):
+                return True
+        pid = os.getpid()
+        while pid > 1:
+            try:
+                exe = os.readlink(f"/proc/{pid}/exe")
+            except OSError:
+                exe = ""
+            with open(f"/proc/{pid}/stat") as f:
+                name, rest = f.read().split("(", 1)[1].rsplit(")", 1)
+            if name == "claude" or exe.endswith("/claude") or "/claude/versions/" in exe:
+                return True
+            pid = int(rest.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return False
+
+
+def operator_only(cmd):
+    """A task starts the agent again, also after claude-remote has been stopped: only the operator."""
+    if from_claude():
+        die(f"'{cmd}' is reserved to the operator: run it in the web shell or SSH, outside Claude Code")
 
 
 def journal(msg):
@@ -973,6 +1007,8 @@ def main():
     try:
         if os.geteuid() != 0 and a.cmd not in ("list", "history", "show", "validate") and not ENV("CLAUDE_TASK_TEST"):
             die("root required")
+        if a.cmd in ("add", "enable", "run"):
+            operator_only(a.cmd)
         rc = run_command(a)
     except Failure as e:
         print(f"claude-task: {e}", file=sys.stderr)

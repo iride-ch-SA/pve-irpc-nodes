@@ -1,18 +1,24 @@
-<!-- doc-source: 73911a2 claude-remote/claude-remote claude-task/claude-task claude-task/claude-task-new mail-relay/mail-relay nas-access/nas-access qga-ps/qga-ps qga-sh/qga-sh -->
+<!-- doc-source: 39bb7be claude-remote/claude-remote claude-task/claude-task claude-task/claude-task-new mail-relay/mail-relay nas-access/nas-access qga-ps/qga-ps qga-sh/qga-sh -->
 `claude-env` installs no command; `glow` is the command of the Debian package.
 
 ## claude-remote
 
 | Command | Effect |
 |---|---|
-| `start`, `stop`, `restart` | Remote Control unit; `stop` ends every session it serves |
-| `status` | unit state, sessions by state, login state |
+| `start [--for <time>]` | starts Remote Control, without limit or for a time such as `30m`, `8h`, `2d` |
+| `stop`, `restart` | `stop` ends every session; `restart` keeps the date of the time limit |
+| `limit [<time>\|off]` | shows or changes the time limit of the running instance, counted from now |
+| `autostart [on\|off]` | shows or changes the start at boot, off by default |
+| `password [set\|remove]` | optional operator password, asked by `start`, `restart`, `limit <time>`, `autostart on` |
+| `status` | unit state, time limit, sessions by state, start at boot, login state |
 | `activity [--commands]` | what each session is doing; `--commands` adds the command lines, which can contain secrets |
 | `attach` | connects to the Remote Control terminal; detach with `Ctrl+Q` |
 | `login` | renews the Claude login; needs a terminal outside Remote Control |
 | `login-status` | remaining days of the login; codes `0` ok, `1` warning, `2` critical |
 | `first-steps` | steps of the first start on a host |
 | `help` | manual page `claude-remote(8)` |
+
+`start`, `restart`, `limit <time>`, `autostart on`, `autostart off` and `password` with an argument are refused inside Claude Code.
 
 ## claude-task
 
@@ -31,6 +37,8 @@ A task is a file `/root/claude/TASKS/<id>.md`. Its validity is at most 30 days.
 | `claude-task remove <id> [--yes]` | removes the schedule; keeps the task file and the runs |
 | `claude-task check [--notify]` | missed runs, problems, validity and login about to end; `--notify` sends them by mail |
 | `claude-task assist (--goal <text> \| --review <file>)` | draft or review of a task by the agent, as JSON |
+
+`add`, `enable` and `run` are refused inside Claude Code.
 
 Codes: `0` done, `1` failed run or operation, `2` refused, `3` not confirmed. `check` returns `0` also when it reports items.
 

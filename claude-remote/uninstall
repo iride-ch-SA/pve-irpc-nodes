@@ -29,13 +29,20 @@ done
 block=0
 bashrc_has_block && block=1
 
-if [ -z "$present" ] && [ "$block" -eq 0 ] && [ "$link" -eq 0 ]; then
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+if ! settings_without_hooks "$work/settings"; then
+    warn "$(shown "$SETTINGS") is not valid JSON: remove the hooks of claude-remote by hand"
+fi
+boot=0
+if [ -e "$BOOT_FILE" ] || [ -L "$BOOT_LINK" ]; then boot=1; fi
+
+if [ -z "$present" ] && [ "$block" -eq 0 ] && [ "$link" -eq 0 ] && [ ! -s "$work/settings" ] &&
+    [ "$boot" -eq 0 ] && [ ! -d "$VAR_DIR" ]; then
     log "claude-remote not installed: no changes"
     exit 0
 fi
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
 [ "$link" -eq 0 ] || item "remove  link $(shown "$LINK_DST")"
 for f in $present; do item "remove  $(shown "$f")"; done
 if [ "$block" -eq 1 ]; then
@@ -43,6 +50,12 @@ if [ "$block" -eq 1 ]; then
     bashrc_without_block "$work/bashrc"
     show_diff "$BASHRC" "$work/bashrc" || true
 fi
+if [ -s "$work/settings" ]; then
+    item "remove  hooks of claude-remote from $(shown "$SETTINGS")"
+    show_diff "$SETTINGS" "$work/settings" || true
+fi
+[ "$boot" -eq 0 ] || item "remove  start at boot ($(shown "$BOOT_FILE"))"
+[ ! -d "$VAR_DIR" ] || item "remove  $(shown "$VAR_DIR") (time limit, operator password)"
 if [ "$PIN_DRY_RUN" = "1" ]; then
     echo "[dry-run] no changes made"
     exit 0
@@ -62,6 +75,16 @@ if [ "$block" -eq 1 ]; then
     backup_file "$BASHRC"
     replace_file "$BASHRC" "$work/bashrc"
 fi
+if [ -s "$work/settings" ]; then
+    backup_file "$SETTINGS"
+    replace_file "$SETTINGS" "$work/settings"
+fi
+if [ "$boot" -eq 1 ]; then
+    rm -f "$BOOT_LINK" "$BOOT_FILE"
+    [ -n "$S" ] || systemctl daemon-reload
+    note "removed $BOOT_FILE"
+fi
+rm -rf "$VAR_DIR"
 if [ -z "$S" ] && command -v mandb >/dev/null 2>&1; then
     mandb -q 2>/dev/null || true
 fi

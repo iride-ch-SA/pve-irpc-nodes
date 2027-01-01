@@ -50,6 +50,13 @@ else
     diverging=1
 fi
 
+hooks=$(mktemp)
+if ! settings_with_hooks "$hooks"; then echo "differs  hooks in $SETTINGS (not valid JSON)"; diverging=1
+elif [ -s "$hooks" ]; then echo "missing  hooks in $SETTINGS (missing or different)"; diverging=1
+else echo "ok       hooks in $SETTINGS"; fi
+rm -f "$hooks"
+[ ! -L "$BOOT_LINK" ] || echo "info     start at boot ON (claude-remote autostart off)"
+
 case "$(link_state "$(configured_bin)")" in
     ours) echo "ok       symlink $LINK_DST -> $(configured_bin)" ;;
     missing) echo "missing  symlink $LINK_DST -> $(configured_bin) (claude in the PATH)"; diverging=1 ;;

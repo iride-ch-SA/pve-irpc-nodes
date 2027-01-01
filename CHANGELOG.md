@@ -9,6 +9,32 @@ release tags: each tool has its own version (`TOOL_VERSION`), with one section p
 
 ## [Unreleased]
 
+## [claude-remote 0.8.0] - 2027-01-01
+
+### Added
+
+- Time limit: `claude-remote start --for <time>`, `claude-remote limit <time>|off` and
+  `CLAUDE_REMOTE_MAX_TIME`. The banner and `status` show the time left. The default stays without limit,
+  until `stop` or a reboot.
+- `claude-remote autostart on|off`: start at boot, off by default, with a red warning in every interactive
+  root shell while it is on. It waits for the network, tries again if Remote Control ends within a minute,
+  and does not go past the time limit.
+- `claude-remote password set|remove`: optional operator password for `start`, `restart`, `limit` and
+  `autostart on`.
+- Hooks in `/root/.claude/settings.json`: the sessions know the time left and the settings, and are warned
+  at 30 and 10 minutes from the limit. The agent needs a confirmation for `pin install`, `pin update`,
+  `pin uninstall`, `qga-ps`, `qga-sh`, `nas-access run`, `nas-access api write` and `mail-relay test`.
+
+### Changed
+
+- `start` and `restart` are refused inside Claude Code: only the operator runs them.
+
+## [claude-task 0.3.0] - 2027-01-01
+
+### Changed
+
+- `add`, `enable` and `run` are refused inside Claude Code: only the operator registers or starts a task.
+
 ## [mail-relay 0.2.0] - 2027-01-01
 
 ### Added
