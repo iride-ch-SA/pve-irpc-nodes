@@ -119,8 +119,39 @@ is "only once" '^$' "$("$cr" hook warn <<< "$in")"
 is "once for each session" 'stops in' "$("$cr" hook warn <<< "${in/abc-1/abc-2}")"
 echo $(($(date +%s) + 500)) > "$V/deadline"; is "again below 10 minutes" 'stops in 8 min' "$("$cr" hook warn <<< "$in")"
 rm -rf "${t:?}/run"; is "warning after a failed command" '"hookEventName":"PostToolUseFailure"' "$("$cr" hook warn <<< '{"session_id":"abc-1","hook_event_name":"PostToolUseFailure"}')"
-is "confirmation asked" '"ask"' "$("$cr" hook confirm <<< "$in")"
-conf "" system.slice/claude-task-x.service; is "no confirmation in a task" '^$' "$("$cr" hook confirm <<< "$in")"
+bash_call() { python3 -c 'import json,sys; print(json.dumps({"tool_name": "Bash", "tool_input": {"command": sys.argv[1]}}))' "$1"; }
+while IFS= read -r line; do
+    is "confirmed: $line" '"ask"' "$("$cr" hook confirm <<< "$(bash_call "$(printf '%b' "$line")")")"
+done <<'LIST'
+qga-ps 100 -c 'Get-Service'
+cd /tmp && pin update
+pin install qga-ps --yes
+X=1 /opt/clone/qga-sh/qga-sh 100 < a.sh
+echo "$(nas-access run id)"
+for i in 1 2; do qga-sh $i -c id; done
+bash -c 'mail-relay test a@b.c'
+timeout 60 nas-access api write X set
+qga-sh 100 <<'EOF'\nid\nEOF
+bash <<'EOF'\npin update\nEOF
+ls\npin uninstall glow
+LIST
+while IFS= read -r line; do
+    is "not confirmed: $line" '^$' "$("$cr" hook confirm <<< "$(bash_call "$(printf '%b' "$line")")")"
+done <<'LIST'
+D=$(date); git -C OKF commit -m "state $D"
+cat > note.md <<'EOF'\nRun:\npin update\nqga-ps 100\nEOF\ngit commit -qm x
+cat >> log.md <<EOF\n; pin install x\nEOF
+git commit -m "then pin update; qga-ps ok"
+echo 'it is; pin update'
+grep -n pin update.log
+ls /opt/clone/qga-ps/README.md; cat /usr/local/sbin/qga-ps
+command -v qga-ps
+pin status; pin list; nas-access status; nas-access api read X list
+pin install claude-remote --dry-run
+qga-ps --help
+dpkg --audit # pin update
+LIST
+conf "" system.slice/claude-task-x.service; is "no confirmation in a task" '^$' "$("$cr" hook confirm <<< "$(bash_call "pin update")")"
 
 # Settings of Claude Code.
 export PIN_SYSROOT="$t/sys" PIN_TOOL_DIR="$here/.."
@@ -128,7 +159,6 @@ export PIN_SYSROOT="$t/sys" PIN_TOOL_DIR="$here/.."
 . "$here/../common.sh"
 mkdir -p "$t/sys/root/.claude"; f="$t/sys/root/.claude/settings.json"
 settings_with_hooks "$t/new"; is "settings created" 'hook context' "$(cat "$t/new")"
-is "commands with a path need confirmation too" 'Bash\(\*/qga-ps \*\)' "$(cat "$t/new")"
 printf '{"model": "x", "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "mine"}]}]}}' > "$f"
 cp "$f" "$t/orig"; settings_with_hooks "$t/new"; cp "$t/new" "$f"
 is "other settings kept" '"mine"' "$(cat "$f")"

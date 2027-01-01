@@ -280,7 +280,36 @@ EOT
 # Called by the hooks that pin writes in /root/.claude/settings.json.
 #   context  SessionStart, UserPromptSubmit: state of the settings, as text for the agent
 #   warn     PostToolUse, PostToolUseFailure: once per session at 30 and at 10 minutes from the deadline
-#   confirm  PreToolUse: asks the operator to confirm the command
+#   confirm  PreToolUse: asks the operator to confirm the command, if it is one of needs_confirmation
+# needs_confirmation: 0 if the Bash call on standard input (JSON of the hook) runs one of the commands to
+# confirm. Names inside a text, such as a note or a commit message, do not count; --help and
+# --dry-run do not either.
+needs_confirmation() {
+    local input; input=$(cat)
+    grep -Eq 'qga-(ps|sh)|nas-access|mail-relay|pin' <<< "$input" || return 1    # most calls end here
+    # shellcheck disable=SC2016 # Python text
+    python3 -I -c '
+import json, re, sys
+text = json.load(sys.stdin)["tool_input"]["command"].replace("\\\n", " ")
+SHELL = r"(?:^|[\s;&|(/])(?:ba|da)?sh\b"
+# The body of a heredoc is text, unless a shell reads it.
+text = re.sub(r"(?m)^(.*<<-?\s*([\x27\"]?)(\w+)\2(.*))\n(?:.*\n)*?\s*\3[ \t]*$", lambda m: m.group(0) if re.search(SHELL, m.group(1)) else m.group(1), text)
+inner = re.search(SHELL + r"\s+-\w*c\b", text)
+def quoted(m):
+    s = m.group(0)
+    if s[0] == "#": return ""
+    if inner: return ";" + s[1:-1] + ";"
+    return s if s[0] == "\"" and ("$(" in s or "`" in s) else "Q"
+text = re.sub(r"\x27[^\x27]*\x27|\"(?:\\.|[^\"\\])*\"|(?<!\S)#[^\n]*", quoted, text)
+START = r"(?:^|[;&|(`\n{!]|\b(?:do|then|else|if|while|sudo|env|exec|nohup|time|command)\s|\btimeout\s+\S+\s)\s*"
+WHAT = r"(?:\w+=\S*\s+)*(?:[^\s;&|()]*/)?(pin\s+(?:install|update|uninstall)|qga-ps|qga-sh|nas-access\s+(?:run|api\s+write)|mail-relay\s+test)(?![\w./-])([^;&|\n]*)"
+for m in re.finditer(START + WHAT, text):
+    if not re.match(r"\s*(--help|-h)\b", m.group(2)) and not (m.group(1)[:3] == "pin" and "--dry-run" in m.group(2)):
+        sys.exit(0)
+sys.exit(1)
+' <<< "$input" 2>/dev/null
+}
+
 hook() {
     local d left t input session event=PostToolUse mark
     case "${1:-}" in
@@ -288,7 +317,7 @@ hook() {
             inside_unit || return 0
             echo "State of claude-remote, which serves this session (set by the operator, read now, $(date '+%Y-%m-%d %H:%M %Z')):"
             echo "- $(limit_text)"
-            if autostart_on; then echo "- start at boot: on"; else echo "- start at boot: off; after a reboot only the operator starts claude-remote"; fi
+            if autostart_on; then echo "- start at boot: on (unit claude-remote-boot.service; claude-remote.service itself is always transient)"; else echo "- start at boot: off; after a reboot only the operator starts claude-remote"; fi
             echo "- start, restart, limit, autostart, password and registering claude-task tasks are reserved to the operator: do not run them or work around them, ask the operator. Current state: claude-remote status."
             [ -z "$(deadline)" ] || echo "- At the limit every session ends without waiting for work in progress: plan for it, and do not start what cannot end in time without telling the operator." ;;
         warn)
@@ -307,6 +336,7 @@ hook() {
         confirm)
             # An unattended task has its own list, approved by the operator at registration.
             ! grep -q '/claude-task-[^/]*\.service' "$CLAUDE_REMOTE_CGROUP" 2>/dev/null || return 0
+            needs_confirmation || return 0
             echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Changes the installed tools, a guest or a NAS, or sends mail: the operator confirms it each time (claude-remote)."}}' ;;
         *) return 2 ;;
     esac

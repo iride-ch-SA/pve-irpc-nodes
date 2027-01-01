@@ -111,7 +111,8 @@ process stays resident.
 
 **Not a security boundary.** The agent is root: it could change the script, the timer, the hooks or the
 password file. These checks stop mistakes and initiatives, not a deliberate bypass. The confirmation
-recognises the usual form of a command, not every way to run it.
+recognises the usual forms of a command, not every way to run it; `--help`, `pin ... --dry-run` and names inside a
+text are not confirmed.
 
 ### Activity of the sessions
 
@@ -204,7 +205,7 @@ and the closing line).
 ## Tests
 
 Facts, 2027-01-01, version 0.8.0, container without Proxmox: `tests/control-tests.sh` (fake `systemctl`,
-`systemd-run` and Claude Code), 78 cases passed: time limit, start at boot before and after the limit,
+`systemd-run` and Claude Code), 99 cases passed: time limit, start at boot before and after the limit,
 refusals to the agent, password, hooks, settings of Claude Code kept and restored; `pin` cycle in the
 sandbox.
 
@@ -212,7 +213,9 @@ Facts, 2027-01-01, version 0.8.0, Proxmox VE 9 node: update with `pin` from 0.6.
 running sessions; `start --for 25m` with a real timer at the same time as the limit; in a Remote Control
 session the agent knew the time left and the reserved commands, and did not run `limit`. The warning
 arrived after a successful command and not after a failed one: fixed. The agent ran
-`qga-ps` from the clone by its path: commands with a path are now confirmed too. Not yet tested: real
+`qga-ps` from the clone by its path: commands with a path are now confirmed too. During an upgrade of the node the
+confirmation also appeared for unrelated commands: the `if` filter of Claude Code lets the hook run on every
+command with a variable or `$(...)`. Now the hook reads the command itself. Not yet tested: real
 reboot, end of the limit, confirmation prompt.
 
 Facts, 2026-12-20, on a Proxmox VE 9.3 node:
