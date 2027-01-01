@@ -118,7 +118,7 @@ is "valid JSON" '^PostToolUse$' "$(python3 -c 'import json,sys; print(json.load(
 is "only once" '^$' "$("$cr" hook warn <<< "$in")"
 is "once for each session" 'stops in' "$("$cr" hook warn <<< "${in/abc-1/abc-2}")"
 echo $(($(date +%s) + 500)) > "$V/deadline"; is "again below 10 minutes" 'stops in 8 min' "$("$cr" hook warn <<< "$in")"
-rm -rf "$t/run"; is "warning after a failed command" '"hookEventName":"PostToolUseFailure"' "$("$cr" hook warn <<< '{"session_id":"abc-1","hook_event_name":"PostToolUseFailure"}')"
+rm -rf "${t:?}/run"; is "warning after a failed command" '"hookEventName":"PostToolUseFailure"' "$("$cr" hook warn <<< '{"session_id":"abc-1","hook_event_name":"PostToolUseFailure"}')"
 is "confirmation asked" '"ask"' "$("$cr" hook confirm <<< "$in")"
 conf "" system.slice/claude-task-x.service; is "no confirmation in a task" '^$' "$("$cr" hook confirm <<< "$in")"
 
