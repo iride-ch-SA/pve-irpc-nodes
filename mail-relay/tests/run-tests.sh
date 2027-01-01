@@ -12,6 +12,8 @@ mkdir -p "$S/root" "$S/etc/postfix" "$S/etc/pve" "$FAKE_DNS"
 cp "$here/main.cf" "$S/etc/postfix/main.cf"
 : > "$S/etc/postfix/master.cf"
 printf 'user:root@pam:1:0:::ops@example.org::x:\n' > "$S/etc/pve/user.cfg"
+printf 'postmaster: root\n' > "$S/etc/aliases"
+printf '|/usr/libexec/proxmox-mail-forward\n' > "$S/root/.forward"
 SECRET='s3cr:et with spaces'
 printf '%s\n' "$SECRET" > "$t/pw"
 pass=0 fail=0
@@ -39,10 +41,12 @@ pin "no terminal, no address: refused" 2 'no terminal' install mail-relay --yes
 pin "bad address refused" 2 'not a mailbox address' install mail-relay --yes --address nobody
 pin "bad port refused" 2 '587.*465' install mail-relay --yes --address relay@example.org --port 25
 pin "no terminal, no password file: refused" 2 'password-file' install mail-relay --yes --address relay@example.org
+expect "local mail for root: index missing" 0 'NOT delivered, /etc/aliases.db is missing' 0 "$(mr recipients)"
+pin "dry-run plan: index of the aliases" 0 'new +index of /etc/aliases ' install mail-relay --dry-run --address relay@example.org
 pin "dry-run plan" 0 'relay through mail.infomaniak.com:587 as relay@example.org' install mail-relay --dry-run --address relay@example.org
 expect "dry-run changed nothing" 0 '^empty$' 0 "$(pcv relayhost)empty"
 cp "$S/etc/postfix/main.cf" "$t/main.before"
-pin "install" 0 'mail-relay 0.1.0 installed: relay mail.infomaniak.com:587, sender relay@example.org' \
+pin "install" 0 'mail-relay 0.2.0 installed: relay mail.infomaniak.com:587, sender relay@example.org' \
     install mail-relay --yes --address relay@example.org --password-file "$t/pw"
 expect "relayhost" 0 '^\[mail.infomaniak.com\]:587$' 0 "$(pcv relayhost)"
 expect "TLS verified" 0 '^secure$' 0 "$(pcv smtp_tls_security_level)"
@@ -69,6 +73,20 @@ postconf -c "$S/etc/postfix" -e relayhost=other.example.org
 pin "status: changed parameter diverges" 2 'differs.*relayhost' status mail-relay
 pin "install repairs it" 0 'installed' install mail-relay --yes
 pin "status ok again" 0 'ok' status mail-relay
+
+# Local aliases.
+expect "index built by install" 0 '^root$' 0 "$(postalias -q postmaster "hash:$S/etc/aliases")"
+expect "local mail for root: Proxmox notifications" 0 'zed\): Proxmox notifications' 0 "$(mr recipients)"
+rm "$S/etc/aliases.db"
+pin "status: missing index diverges" 2 'missing +index of .*/etc/aliases' status mail-relay
+pin "install builds only the index" 0 'mail-relay 0.2.0 installed' install mail-relay --yes
+pin "status ok with the index" 0 'ok +local aliases' status mail-relay
+printf 'root: admin@example.org\n' >> "$S/etc/aliases"; postalias "hash:$S/etc/aliases"
+expect "local mail for root: alias" 0 'admin@example.org \(alias in /etc/aliases\)' 0 "$(mr recipients)"
+mv "$S/etc/aliases" "$t/aliases"; rm "$S/etc/aliases.db"
+pin "aliases file missing: warning" 0 'WARNING: /etc/aliases missing' install mail-relay --yes
+pin "status: aliases file missing diverges" 2 'create it, then run newaliases' status mail-relay
+mv "$t/aliases" "$S/etc/aliases"; postalias "hash:$S/etc/aliases"
 
 # Recipients and DNS.
 expect "recipient of root" 0 'root@pam\): ops@example.org' 0 "$(mr recipients)"

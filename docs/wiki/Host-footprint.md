@@ -19,7 +19,7 @@ Commands are installed in `/usr/local/sbin` with mode `0755`.
 | `claude-remote` | `claude-remote`; `/usr/local/share/man/man8/claude-remote.8`; symlink `/usr/local/bin/claude`; block in `/root/.bashrc` (`~/.local/bin` in the `PATH`, state banner); optional `/etc/default/claude-remote` |
 | `claude-task` | `claude-task`, `claude-task-new`; `/usr/local/share/claude-task/`; `/etc/default/claude-task`; `/root/claude/TASKS` and `/var/lib/claude-task` (`0700`) |
 | `glow` | Debian package `glow` |
-| `mail-relay` | `mail-relay`; `/etc/default/mail-relay`; `/etc/postfix/mail-relay/`, with the password in `sasl_passwd` (`0600`); parameters in `/etc/postfix/main.cf`, with the initial values in `/var/lib/pve-irpc-nodes/mail-relay/previous-main.cf` |
+| `mail-relay` | `mail-relay`; `/etc/default/mail-relay`; `/etc/postfix/mail-relay/`, with the password in `sasl_passwd` (`0600`); parameters in `/etc/postfix/main.cf`, with the initial values in `/var/lib/pve-irpc-nodes/mail-relay/previous-main.cf`; `/etc/aliases.db`, only if missing |
 | `nas-access` | `nas-access`; `/usr/local/lib/pve-irpc-nodes/nas-access-api.py`; `/root/.claude/skills/nas-access/SKILL.md`; after `setup`: `/etc/nas-access/` with the key, `/var/lib/nas-access/` |
 | `qga-ps`, `qga-sh` | command of the tool; `/usr/local/lib/pve-irpc-nodes/qga.sh`, shared |
 
@@ -44,4 +44,4 @@ Commands are installed in `/usr/local/sbin` with mode `0755`.
 | `nas-access` | | | SSH key |
 | `qga-ps`, `qga-sh` | | `qga.sh` while the other tool is installed | |
 
-`mail-relay` returns the managed parameters of `main.cf` to their initial values.
+`mail-relay` returns the managed parameters of `main.cf` to their initial values and leaves `/etc/aliases.db` in place.

@@ -38,10 +38,10 @@ Codes: `0` done, `1` failed run or operation, `2` refused, `3` not confirmed. `c
 
 | Command | Effect |
 |---|---|
-| `status` | configuration, Postfix parameters, queue, last deliveries |
+| `status` | configuration, Postfix parameters, queue, destination of the local mail for `root`, last deliveries |
 | `test <address> [-w <seconds>]` | sends a message and waits for the result, 60 s by default |
 | `dns [--domain <domain>] [--dkim-selector <selector>]` | checks SPF, DKIM and DMARC and prints the records to publish |
-| `recipients` | destination of the mail for `root` |
+| `recipients` | e-mail address of `root@pam` and destination of the local mail for `root` (cron, `smartd`, `zed`) |
 
 Codes: `0` ok, `1` problem found or test failed, `2` usage or configuration.
 

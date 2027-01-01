@@ -116,6 +116,19 @@ sasl_user() {
     awk -v k="$(sasl_key)" '$1 == k { u = $2; sub(/:.*/, "", u); print u; exit }' "$SASL_FILE"
 }
 
+# alias_problems: one line "no-index|no-source <type>:<file>" for each alias database of main.cf that
+# Postfix cannot open. Until it can, every message for a local user (root: cron, smartd, zed) is
+# deferred and returned after five days, before /root/.forward is even read.
+alias_problems() {
+    local e type file ext
+    for e in $(pc -h alias_database 2>/dev/null | tr ',' ' '); do
+        type=${e%%:*} file=${e#*:}
+        case "$type" in hash|btree) ext=db ;; lmdb|cdb) ext=$type ;; *) continue ;; esac
+        [ ! -f "$S$file.$ext" ] || continue
+        if [ -f "$S$file" ]; then echo "no-index $e"; else echo "no-source $e"; fi
+    done
+}
+
 # postfix_running: 0 if Postfix runs on the node (always 1 in a sandbox).
 postfix_running() {
     [ -z "$S" ] && postfix status >/dev/null 2>&1

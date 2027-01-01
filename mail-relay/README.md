@@ -62,6 +62,14 @@ set in the datacenter options. The envelope sender is rewritten for all mail; th
 relayed mail, with the host name as display name so that messages from different hosts can be told
 apart. The original sender is lost; the subject of Proxmox notifications already names the host.
 
+**Local mail for root.** Cron, `smartd` and `zed` send to the local user `root`. Postfix looks it up in the
+alias table, then in `/root/.forward`, where Proxmox puts `proxmox-mail-forward`: the message becomes a
+Proxmox notification and leaves through the relay. If the index `/etc/aliases.db` is missing, Postfix
+defers every such message ("alias database unavailable") and returns it after five days. The Proxmox
+installer creates the index, but it can be missing; `pin install mail-relay` then builds it with
+`postalias`, without changing `/etc/aliases`. An alias `root: <address>` also works, but it bypasses the
+Proxmox notifications, so the tool does not add one. `mail-relay recipients` shows which way is in use.
+
 Re-running `pin install mail-relay` keeps the address and password unless server, port or address
 change, or `--new-password` is given.
 
@@ -93,10 +101,10 @@ implicit TLS, authentication PLAIN or LOGIN with the full address, SPF `include:
 
 | Command | Function |
 |---|---|
-| `mail-relay status` | configuration, Postfix parameters, queue, last five deliveries through the relay |
+| `mail-relay status` | configuration, Postfix parameters, queue, way of the local mail for root, last five deliveries through the relay |
 | `mail-relay test <address> [-w N]` | sends a test message and waits up to N seconds (60) for the result in the Postfix log: delivered, refused or deferred |
 | `mail-relay dns [--domain D] [--dkim-selector S]` | checks the sender domain and prints the records to publish (below); code 1 if something is missing |
-| `mail-relay recipients` | e-mail address of `root@pam` (Proxmox VE and Backup Server), or the command to set it |
+| `mail-relay recipients` | e-mail address of `root@pam` (Proxmox VE and Backup Server), or the command to set it; where local mail for `root` goes |
 
 ### DNS of the sender domain
 
@@ -140,8 +148,13 @@ provider added before `-all`, split TXT strings, two SPF records, DKIM selector)
 output, the state, the backups or the sandbox after removal.
 
 Results: 50 tests passed in the sandbox on a Proxmox VE 9.3 host, 2026-12-28; `pin install --dry-run`
-on the same host, with the plan and `main.cf` diff as expected. Not yet tested: a real installation,
-the login check and a real delivery; Proxmox VE 8 and Backup Server 3 (inference, probability high:
+on the same host, with the plan and `main.cf` diff as expected. Reported by the agent of a Proxmox VE 9.3
+node, 2027-01-01, version 0.1.0: real installation, backup notifications delivered through the relay.
+
+Version 0.2.0, 2027-01-01: 60 tests passed in a container. With a real Postfix in the container and the
+index removed, a message to `root` was deferred with "alias database unavailable"; after `postalias` and a
+queue flush it was delivered. Not yet tested: 0.2.0 on a node, with delivery through
+`proxmox-mail-forward`; Proxmox VE 8 and Backup Server 3 (inference, probability high:
 the Postfix parameters used exist since Postfix 3.0, Debian 12 has 3.7).
 
 ## Rollback
@@ -150,4 +163,4 @@ the Postfix parameters used exist since Postfix 3.0, Debian 12 has 3.7).
 installation (all removed if that record is missing), the files above are removed, Postfix is reloaded.
 `main.cf`, the configuration and the rewriting tables are backed up under
 `/var/backups/pve-irpc-nodes/`; the password table is deleted without a copy. Mail that is
-still queued is then delivered directly.
+still queued is then delivered directly. The index of `/etc/aliases` stays: it is part of a standard host.

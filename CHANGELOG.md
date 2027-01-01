@@ -9,6 +9,19 @@ release tags: each tool has its own version (`TOOL_VERSION`), with one section p
 
 ## [Unreleased]
 
+## [mail-relay 0.2.0] - 2027-01-01
+
+### Added
+
+- `mail-relay status` and `mail-relay recipients` show where the local mail for `root` (cron, `smartd`,
+  `zed`) goes: an alias, the Proxmox notifications or the local mailbox.
+
+### Fixed
+
+- Mail for `root` was deferred and then returned when the index of `/etc/aliases` was missing ("alias
+  database unavailable"). `pin install mail-relay` and `pin update` build it, and `pin status mail-relay`
+  reports it.
+
 ## [claude-remote 0.7.1] - 2027-01-01
 
 ### Fixed

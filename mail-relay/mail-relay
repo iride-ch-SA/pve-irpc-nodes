@@ -47,6 +47,7 @@ cmd_status() {
         "Mail queue is empty"|"") echo "queue      empty" ;;
         *) echo "queue      $q (postqueue -p for the list)" ;;
     esac
+    echo "local root $(local_root)"
     echo "last deliveries through the relay:"
     journalctl -q --no-pager -o short-iso -t postfix/smtp -n 5 2>/dev/null |
         sed -E 's/^([^ ]+) [^ ]+ [^ ]+ [A-Za-z0-9]+: /  \1 /' | cut -c1-200 || true
@@ -185,6 +186,28 @@ cmd_dns() {
     return "$rc"
 }
 
+# local_root: where mail for the local user root goes (cron, smartd, zed): alias, then /root/.forward.
+local_root() {
+    local e type file ext to
+    for e in $(postconf -c "$SYSROOT/etc/postfix" -h alias_database 2>/dev/null | tr ',' ' '); do
+        type=${e%%:*} file=${e#*:}
+        case "$type" in hash|btree) ext=db ;; lmdb|cdb) ext=$type ;; *) continue ;; esac
+        if [ ! -f "$SYSROOT$file.$ext" ]; then
+            echo "NOT delivered, $file.$ext is missing: run newaliases"
+            return 0
+        fi
+        to=$(postalias -q root "$type:$SYSROOT$file" 2>/dev/null || true)
+        [ -z "$to" ] || { echo "$to (alias in $file)"; return 0; }
+    done
+    if grep -q 'proxmox-mail-forward' "$SYSROOT/root/.forward" 2>/dev/null; then
+        echo "Proxmox notifications (/root/.forward)"
+    elif [ -s "$SYSROOT/root/.forward" ]; then
+        echo "as set in /root/.forward"
+    else
+        echo "local mailbox of root on this host"
+    fi
+}
+
 # --- recipients ----------------------------------------------------------------------------------
 cmd_recipients() {
     local f e found=0
@@ -203,6 +226,7 @@ cmd_recipients() {
         else echo "mail for root (Backup Server): NO address for root@pam, set one with: proxmox-backup-manager user update root@pam --email <address>"; fi
     fi
     [ "$found" -eq 1 ] || echo "mail for root: no Proxmox user configuration found; see /etc/aliases and /root/.forward"
+    echo "local mail for root (cron, smartd, zed): $(local_root)"
 }
 
 case "${1:-}" in

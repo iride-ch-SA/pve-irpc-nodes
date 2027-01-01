@@ -172,6 +172,18 @@ fi
 plan_file "$MAIN_CF" "$work/pf/main.cf" "Postfix $(shown "$MAIN_CF"): relay through $MAIL_RELAY_SERVER:$MAIL_RELAY_PORT as $MAIL_RELAY_ADDRESS" ||
     { changes=$((changes + 1)); main_changed=1; }
 
+# Local mail: the alias table of main.cf must have its index, otherwise mail for root is never delivered.
+aliases=()
+while read -r problem entry; do
+    case "$problem" in
+        no-index)
+            aliases+=("$entry")
+            item "new     index of $(shown "$S${entry#*:}") (missing: mail for root and local users is not delivered)"
+            changes=$((changes + 1)) ;;
+        no-source) warn "$(shown "$S${entry#*:}") missing: mail for root and local users is not delivered (create it, then run newaliases)" ;;
+    esac
+done < <(alias_problems)
+
 if [ "$changes" -eq 0 ]; then
     echo "mail-relay $(tool_version) already installed: no changes"
 else
@@ -208,6 +220,10 @@ else
         note "password table updated (key $(sasl_key), user $MAIL_RELAY_ADDRESS)"
     fi
     [ "$main_changed" -eq 0 ] || replace_file "$MAIN_CF" "$work/pf/main.cf"
+    for entry in ${aliases[@]+"${aliases[@]}"}; do
+        postalias "${entry%%:*}:$S${entry#*:}"
+        note "index of $S${entry#*:} built with postalias"
+    done
     if postfix_running; then
         quietly postfix reload || { err "postfix reload failed: see journalctl -u postfix@-"; exit 1; }
     elif [ -z "$S" ]; then

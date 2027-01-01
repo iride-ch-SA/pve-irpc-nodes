@@ -51,6 +51,16 @@ done < <(desired_params)
 if [ -n "$bad" ]; then line differs "$MAIN_CF:$bad"; diverging=1
 else line ok "$MAIN_CF: relay parameters"; fi
 
+aliases_ok=1
+while read -r problem entry; do
+    aliases_ok=0 diverging=1
+    case "$problem" in
+        no-index) line missing "index of $S${entry#*:}: mail for root and local users is not delivered (pin install mail-relay builds it)" ;;
+        no-source) line missing "$S${entry#*:}: mail for root and local users is not delivered (create it, then run newaliases)" ;;
+    esac
+done < <(alias_problems)
+[ "$aliases_ok" -eq 0 ] || line ok "local aliases"
+
 if [ -z "$S" ]; then
     if postfix_running; then line info "postfix running"; else line differs "postfix not running"; diverging=1; fi
 fi
