@@ -63,5 +63,12 @@ out=$("$cr" login </dev/null 2>&1); rc=$?; expect "login without a terminal refu
 echo "0::/system.slice/claude-remote.service" > "$t/cgroup"
 out=$(script -qec "$cr login" /dev/null </dev/null 2>&1); rc=$?; expect "login inside the unit refused" 2 'not from a session served' "$rc" "$out"
 
+mkdir "$t/bin"; ln -s "$here/fake-claude" "$t/bin/claude"
+out=$(PATH="$t/bin:/usr/bin:/bin" "$cr" first-steps 2>&1); rc=$?
+expect "first-steps: no hint when claude is found" 0 '^0$' "$rc" "$(printf '%s' "$out" | grep -c 'not found in this shell')"
+rm "$t/bin/claude"
+out=$(PATH="$t/bin:/usr/bin:/bin" "$cr" first-steps 2>&1); rc=$?
+expect "first-steps: hint when claude is not found" 0 'not found in this shell' "$rc" "$out"
+
 echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]

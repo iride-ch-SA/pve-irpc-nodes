@@ -239,10 +239,10 @@ could not be followed as written; the operator added `~/.local/bin` to the `PATH
 advised by the Claude Code installer. Why the `/usr/local/bin/claude` link of 0.5.0 did not make
 `claude` found on that node is not known yet (no data from the node). Changes: the `.bashrc` block adds
 `~/.local/bin` to the `PATH` when missing, also with `--no-banner`; `first-steps` asks to run
-`. ~/.bashrc` or open a new shell when the current shell does not have it yet. Sandbox: new install,
+`. ~/.bashrc` or open a new shell when `claude` is not found in the current shell. Sandbox: new install,
 update of a 0.6.0 block (diff limited to the new lines), `--no-banner` (block with the `PATH` line
 only, status consistent), repeated install without changes, `.bashrc` sourced twice without
-duplicating the entry, `uninstall` with `.bashrc` restored byte for byte; `tests/login-tests.sh` 18
+duplicating the entry, `uninstall` with `.bashrc` restored byte for byte; `tests/login-tests.sh` 20
 cases passed.
 
 Not yet tested: `activity` on a node with a session waiting for permission and with a command moved to
