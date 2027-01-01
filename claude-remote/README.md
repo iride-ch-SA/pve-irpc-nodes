@@ -216,8 +216,11 @@ session the agent knew the time left and the reserved commands, and did not run 
 arrived after a successful command and not after a failed one: fixed. The agent ran
 `qga-ps` from the clone by its path: commands with a path are now confirmed too. During an upgrade of the node the
 confirmation also appeared for unrelated commands: the `if` filter of Claude Code lets the hook run on every
-command with a variable or `$(...)`. Now the hook reads the command itself. Not yet tested: real
-reboot, end of the limit, confirmation prompt.
+command with a variable or `$(...)`. Now the hook reads the command itself. At the first
+reboot Remote Control ended 8 seconds after the start, with the network not ready yet (inference, probability
+high): the start at boot now waits for it. At the next reboot it waited 11 seconds, started with the same
+limit and was still running, with the two earlier sessions. A limit of 2 minutes stopped it on time; the
+reboot after that did not start it. Not yet tested: Proxmox Backup Server, the password on a node.
 
 Facts, 2026-12-20, on a Proxmox VE 9.3 node:
 

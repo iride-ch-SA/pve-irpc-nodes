@@ -17,7 +17,8 @@ release tags: each tool has its own version (`TOOL_VERSION`), with one section p
   `CLAUDE_REMOTE_MAX_TIME`. The banner and `status` show the time left. The default stays without limit,
   until `stop` or a reboot.
 - `claude-remote autostart on|off`: start at boot, off by default, with a red warning in every interactive
-  root shell while it is on. It does not go past the time limit.
+  root shell while it is on. It waits for the network, tries again if Remote Control ends within a minute,
+  and does not go past the time limit.
 - `claude-remote password set|remove`: optional operator password for `start`, `restart`, `limit` and
   `autostart on`.
 - Hooks in `/root/.claude/settings.json`: the sessions know the time left and the settings, and are warned

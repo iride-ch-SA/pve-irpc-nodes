@@ -401,7 +401,7 @@ start() {
     if [ "$mode" = boot ]; then
         d=$(deadline)
         if [ -n "$d" ] && [ "$d" -le "$(date +%s)" ]; then
-            echo "Not started at boot: the $(limit_text). The operator starts it again with: claude-remote start"
+            echo "Not started at boot, $(limit_text). The operator starts it again with: claude-remote start"
             return 0
         fi
         wait_network || { echo "No answer from api.anthropic.com: not started, another attempt follows."; return 1; }
