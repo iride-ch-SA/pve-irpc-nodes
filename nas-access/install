@@ -17,6 +17,8 @@ require_root || exit 2
 if [ -z "$S" ]; then
     fail=0
     for c in systemctl systemd-run ssh ssh-add ssh-agent ssh-keygen ssh-keyscan ip logger python3; do
+        # Dependencies: in a dry-run pin has already listed them as missing.
+        case "$PIN_DRY_RUN $c" in "1 ssh"*|"1 python3") continue ;; esac
         command -v "$c" >/dev/null 2>&1 || { err "$c missing"; fail=1; }
     done
     [ "$fail" -eq 0 ] || exit 2

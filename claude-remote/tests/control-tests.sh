@@ -140,6 +140,7 @@ done <<'LIST'
 qga-ps 100 -c 'Get-Service'
 cd /tmp && pin update
 pin install qga-ps --yes
+pin install --all --yes
 X=1 /opt/clone/qga-sh/qga-sh 100 < a.sh
 echo "$(nas-access run id)"
 for i in 1 2; do qga-sh $i -c id; done
@@ -162,6 +163,7 @@ ls /opt/clone/qga-ps/README.md; cat /usr/local/sbin/qga-ps
 command -v qga-ps
 pin status; pin list; nas-access status; nas-access api read X list
 pin install claude-remote --dry-run
+pin install --all --dry-run
 qga-ps --help
 dpkg --audit # pin update
 LIST

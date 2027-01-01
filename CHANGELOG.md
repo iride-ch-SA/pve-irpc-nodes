@@ -9,6 +9,24 @@ release tags: each tool has its own version (`TOOL_VERSION`), with one section p
 
 ## [Unreleased]
 
+### Added
+
+- `pin install --all`: installs every tool suited to the host and updates the installed ones, with one plan
+  and one confirmation. Tools that ask for data at the first installation (`mail-relay`) are left out and
+  listed with their command.
+
+### Fixed
+
+- `pin install claude-task --dry-run` failed on a host without `claude-env`.
+- `pin update`: a tool is no longer tried when a tool it needs has just failed.
+
+## [claude-remote 0.8.1] - 2027-01-01
+
+### Fixed
+
+- README, man page and output of `password set`: the operator password and the refusal to the agent also
+  apply to `limit off`. The behaviour does not change.
+
 ## [claude-remote 0.8.0] - 2027-01-01
 
 ### Added

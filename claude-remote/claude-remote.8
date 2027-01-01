@@ -65,7 +65,7 @@ interactive root shell shows a warning in red, also with \-\-no\-banner.
 .BR password " [" set | remove ]
 Shows whether an operator password is set, sets or removes it. Off by default.
 When set, it is asked by
-.BR start ", " restart ", " "limit \fItime\fP" " and " "autostart on" .
+.BR start ", " restart ", " "limit \fItime\fP" ", " "limit off" " and " "autostart on" .
 Forgotten password: root deletes
 .IR /var/lib/claude-remote/operator-password .
 .TP
@@ -162,7 +162,7 @@ progress. With the start at boot on, a reboot before the date starts Remote
 Control for the time left; after the date it stays off until the operator runs
 .BR start .
 .SH OPERATOR AND AGENT
-.BR start ", " restart ", " "limit \fItime\fP" ", " autostart " and " password
+.BR start ", " restart ", " "limit \fItime\fP" ", " "limit off" ", " autostart " and " password
 are refused inside Claude Code;
 .B stop
 and reading the state are allowed. Hooks in

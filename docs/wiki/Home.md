@@ -24,7 +24,7 @@ As `root` on the host:
 2. Run it: `bash /tmp/pin-bootstrap.sh`. The repository is cloned into `/opt/pve-irpc-nodes` and `pin` is linked in `/usr/local/sbin`.
 3. List the tools: `pin list`
 4. Show the changes of an installation: `pin install <tool> --dry-run`
-5. Install: `pin install <tool>`
+5. Install: `pin install <tool>`, or `pin install --all` for every tool suited to the host
 
 ## Pages
 

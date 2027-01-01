@@ -28,6 +28,10 @@ Usage: pin <command> [arguments]
                                  checks platform and dependencies first: missing ones
                                  are proposed for installation; if they are not
                                  installed, the tool is not installed either
+  install --all [--dry-run] [--yes] [--diff] [--update-lists]
+                                 every tool suited to this host, new or to be updated: one
+                                 plan, one confirmation; tools that ask for data, such as a
+                                 password, are left out and listed
   uninstall <tool> [--dry-run] [--yes] [--diff] [tool options]
                                  dependencies are left in place
   --diff                         also show the full diff of every file changed
@@ -67,7 +71,7 @@ tools() {
 tool_conf() {
     # shellcheck disable=SC2034 # TOOL_NAME is part of the contract, not used here
     TOOL_NAME="" TOOL_VERSION="" TOOL_DESCRIPTION="" TOOL_PLATFORMS="" TOOL_DEPENDS_APT=""
-    TOOL_DEPENDS_TOOLS="" TOOL_REQUIRES_PVE="" TOOL_UPDATE_OPTIONS=""
+    TOOL_DEPENDS_TOOLS="" TOOL_REQUIRES_PVE="" TOOL_UPDATE_OPTIONS="" TOOL_ASKS=""
     # shellcheck source=/dev/null
     . "$PIN_ROOT/$1/tool.conf"
     # Older descriptors: TOOL_REQUIRES_PVE=<major> means TOOL_PLATFORMS="pve:<major>".
@@ -266,6 +270,7 @@ outdated_tools() {
 # are for one run only.
 update_options() {
     local o recorded
+    [ -f "$PIN_STATE_DIR/$1" ] || return 0
     recorded=" $(sed -n 's/^options=//p' "$PIN_STATE_DIR/$1") "
     tool_conf "$1"
     for o in $TOOL_UPDATE_OPTIONS; do
@@ -273,11 +278,62 @@ update_options() {
     done
 }
 
+# plan_tool <tool> <tools of this run>: sets PLAN_OUT to the plan of the tool, from a dry-run of pin
+# install, without what the run shows once or does before: tools of the same run, dependencies already
+# listed for an earlier tool ($PIN_WORK/listed). Returns the code of the dry-run.
+plan_tool() {
+    local t=$1 rc=0 out
+    # shellcheck disable=SC2046 # list of options
+    out=$(PIN_YES=0 PIN_UPDATE_LISTS=0 "$PIN_ROOT/pin" install "$t" --dry-run $(update_options "$t") 2>&1 </dev/null) || rc=$?
+    PLAN_OUT=$(printf '%s\n' "$out" | sed 1d | awk -v run=" $2 " -v listed="$PIN_WORK/listed" '
+        BEGIN { while ((getline line < listed) > 0) seen[line] = 1 }
+        /^Missing dependencies:$/ { block = 1; header = $0; next }
+        /^\[dry-run\]/ { block = 0; next }
+        /already installed: no changes$/ { next }
+        block && / \(pin tool\)$/ && index(run, " " $1 " ") { next }
+        block && /^  / {
+            if ($0 in seen) next
+            print >> listed
+            if (header != "") print header
+            header = ""
+        }
+        { print }')
+    return "$rc"
+}
+
+# install_tools <failed tools> <tool>...: pin install of each, already confirmed; a failure does not stop
+# the others. FAILED: the failed tools given (those without a plan) and the new ones; 1 if there are any.
+install_tools() {
+    local t d blocked
+    FAILED=$1; shift
+    for t in "$@"; do
+        tool_conf "$t"
+        blocked=""
+        for d in $TOOL_DEPENDS_TOOLS; do
+            case " $FAILED " in *" $d "*) tool_installed "$d" || blocked=$d ;; esac
+        done
+        if [ -n "$blocked" ]; then
+            err "$t needs $blocked, which failed"
+            FAILED="$FAILED $t"
+            continue
+        fi
+        # shellcheck disable=SC2046 # list of options
+        PIN_YES=1 PIN_DRY_RUN=0 PIN_DIFF=0 PIN_UPDATE_LISTS=0 "$PIN_ROOT/pin" install "$t" $(update_options "$t") > "$PIN_WORK/out" 2>&1 </dev/null || {
+            FAILED="$FAILED $t"
+            tail -n 15 "$PIN_WORK/out" | sed 's/^/  | /' >&2
+            continue
+        }
+        # After the plan, already shown: result, warnings and next steps.
+        sed -E -e 1d -e '/^Missing dependencies:$/,/^(Installing |Dependencies installed)/{/^(Installing |Dependencies installed)/!d;}' \
+            -e '/^  (new|update|remove|enable|mode|also) /d' "$PIN_WORK/out"
+    done
+    [ -z "$FAILED" ]
+}
+
 # cmd_update_tools: second part of pin update. Plan of every outdated tool, one confirmation, then pin
-# install of each; a failure does not stop the others. 0 done or nothing to do, 1 a tool failed,
-# 3 cancelled.
+# install of each. 0 done or nothing to do, 1 a tool failed, 3 cancelled.
 cmd_update_tools() {
-    local list t recorded version out rc failed="" ready=()
+    local list t recorded version failed="" ready=()
     require_root || exit 2
     list=$(outdated_tools)
     if [ -z "$list" ]; then
@@ -287,35 +343,123 @@ cmd_update_tools() {
     echo "Installed tools with a new version:"
     while read -r t recorded version; do
         echo "$t $recorded -> $version"
-        rc=0
-        # shellcheck disable=SC2046 # list of options
-        out=$("$PIN_ROOT/pin" install "$t" --dry-run $(update_options "$t") 2>&1 </dev/null) || rc=$?
-        # Tools of this same list are not missing dependencies: they are updated before.
-        printf '%s\n' "$out" | sed -e 1d -e '/^\[dry-run\]/d' -e '/already installed: no changes$/d' |
-            awk -v updated=" $(printf '%s\n' "$list" | cut -d' ' -f1 | tr '\n' ' ')" '
-                /^Missing dependencies:$/ { header = $0; next }
-                / \(pin tool\)$/ && index(updated, " " $1 " ") { next }
-                header != "" && /^  .*\)$/ { print header }
-                { header = ""; print }'
-        if [ "$rc" -eq 0 ]; then ready+=("$t"); else failed="$failed $t"; fi
+        if plan_tool "$t" "$(printf '%s\n' "$list" | cut -d' ' -f1 | tr '\n' ' ')"; then ready+=("$t")
+        else failed="$failed $t"; fi
+        [ -z "$PLAN_OUT" ] || printf '%s\n' "$PLAN_OUT"
     done <<< "$list"
     if [ "${#ready[@]}" -gt 0 ]; then
         if ! confirm "Update ${ready[*]}?"; then
             log "tools not updated; one at a time: pin install <tool>"
             return 3
         fi
-        for t in "${ready[@]}"; do
-            # shellcheck disable=SC2046 # list of options
-            PIN_YES=1 PIN_DIFF=0 "$PIN_ROOT/pin" install "$t" $(update_options "$t") > "$PIN_WORK/out" 2>&1 </dev/null || {
-                failed="$failed $t"
-                tail -n 15 "$PIN_WORK/out" | sed 's/^/  | /' >&2
-                continue
-            }
-            # After the plan, already shown: result, warnings and next steps.
-            sed -E -e 1d -e '/^  (new|update|remove|enable|mode|also) /d' "$PIN_WORK/out"
-        done
+        install_tools "$failed" "${ready[@]}" || failed=$FAILED
     fi
     [ -z "$failed" ] || { err "not updated:$failed"; return 1; }
+}
+
+# tools_in_order: every tool, each after the tools it depends on.
+tools_in_order() {
+    local t d done=" " pending next ready
+    pending=$(tools)
+    while [ -n "$pending" ]; do
+        next=""
+        for t in $pending; do
+            tool_conf "$t"
+            ready=1
+            for d in $TOOL_DEPENDS_TOOLS; do
+                case "$done" in *" $d "*) ;; *) ready=0 ;; esac
+            done
+            if [ "$ready" -eq 1 ]; then echo "$t"; done="$done$t "; else next="$next $t"; fi
+        done
+        [ "$next" != "$pending" ] || { err "circular or unknown dependency:$next"; return 1; }
+        pending=$next
+    done
+}
+
+# cmd_install_all [options]: pin install of every tool suited to this host. Left out, with the reason:
+# tools for another platform, tools that ask the operator for data at the first installation (TOOL_ASKS).
+# One plan, one confirmation. 0 done or nothing to do, 1 a tool failed, 2 precondition, 3 cancelled.
+cmd_install_all() {
+    local t d order recorded label have run="" failed="" current="" ready=() left=() todo=()
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --all) ;;
+            --dry-run) PIN_DRY_RUN=1 ;;
+            --yes|-y) PIN_YES=1 ;;
+            --update-lists) PIN_UPDATE_LISTS=1 ;;
+            --diff) PIN_DIFF=1 ;;
+            *) err "--all does not accept: $1 (a tool or its options: pin install <tool>)"; exit 2 ;;
+        esac
+        shift
+    done
+    require_root || exit 2
+    export PIN_DIFF
+    have=$(platforms)
+    if [ -z "$have" ] && [ -z "$PIN_SYSROOT" ]; then
+        require_platform "pve pbs" || exit 2
+    fi
+    order=$(tools_in_order) || exit 1
+    for t in $order; do
+        tool_conf "$t"
+        # In a sandbox outside a Proxmox host every platform is accepted.
+        if [ -n "$have" ] && ! platform_matches "$TOOL_PLATFORMS"; then
+            left+=("$t: not for this host (required: $TOOL_PLATFORMS)")
+            continue
+        fi
+        status_line "$t"
+        recorded=$(recorded_version "$t")
+        if [ "$RESULT_CODE" -eq 0 ] && { [ -z "$recorded" ] || [ "$recorded" = "$TOOL_VERSION" ]; }; then
+            current="$current $t"
+        elif [ -n "$TOOL_ASKS" ] && { [ "$RESULT_CODE" -eq 1 ] || [ -z "$recorded" ]; }; then
+            left+=("$t: asks for $TOOL_ASKS: pin install $t")
+        else
+            todo+=("$t")
+            run="$run $t"
+        fi
+    done
+    if [ "${#todo[@]}" -gt 0 ]; then
+        [ "$PIN_UPDATE_LISTS" != 1 ] || apt_update_lists
+        echo "Tools to install or update:"
+    fi
+    for t in ${todo[@]+"${todo[@]}"}; do
+        tool_conf "$t"
+        recorded=$(recorded_version "$t")
+        label="$t $TOOL_VERSION"
+        [ -z "$recorded" ] || [ "$recorded" = "$TOOL_VERSION" ] || label="$t $recorded -> $TOOL_VERSION"
+        if ! plan_tool "$t" "$run"; then
+            failed="$failed $t"
+        elif [ -z "$PLAN_OUT" ] && [ "$recorded" = "$TOOL_VERSION" ]; then
+            # The check reports a dependency that is in this run, or something that an installation does
+            # not change.
+            for d in $TOOL_DEPENDS_TOOLS; do
+                case "$run " in *" $d "*) current="$current $t"; continue 2 ;; esac
+            done
+            left+=("$t: installed, needs attention: pin status $t")
+            continue
+        else
+            ready+=("$t")
+        fi
+        echo "$label"
+        [ -z "$PLAN_OUT" ] || printf '%s\n' "$PLAN_OUT"
+    done
+    [ -z "$current" ] || echo "Already installed:$current"
+    if [ "${#left[@]}" -gt 0 ]; then
+        echo "Left out:"
+        for t in "${left[@]}"; do item "$t"; done
+    fi
+    if [ "$PIN_DRY_RUN" = 1 ]; then
+        echo "[dry-run] no changes made"
+    elif [ "${#ready[@]}" -gt 0 ]; then
+        if ! confirm "Install ${ready[*]}?"; then
+            log "installation cancelled; one at a time: pin install <tool>"
+            return 3
+        fi
+        echo "Installing; one result for each tool..."
+        install_tools "$failed" "${ready[@]}" || failed=$FAILED
+    elif [ -z "$failed" ]; then
+        echo "Nothing to install"
+    fi
+    [ -z "$failed" ] || { err "not installed:$failed"; return 1; }
 }
 
 cmd_list() {
@@ -454,7 +598,12 @@ main() {
         update-tools) cmd_update_tools ;;     # called by pin update
         list) cmd_list ;;
         status) cmd_status "$@" ;;
-        install|uninstall) cmd_action "$cmd" "$@" ;;
+        install)
+            case " $* " in
+                *" --all "*) cmd_install_all "$@" ;;
+                *) cmd_action install "$@" ;;
+            esac ;;
+        uninstall) cmd_action "$cmd" "$@" ;;
         version) cmd_version ;;
         -h|--help|help) usage ;;
         "") usage >&2; exit 2 ;;

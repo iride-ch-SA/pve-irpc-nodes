@@ -103,9 +103,9 @@ platform_label() {
     esac
 }
 
-# require_platform "list": 2 if no platform of this host matches the list (TOOL_PLATFORMS format).
+# platform_matches "list": 0 if a platform of this host matches the list (TOOL_PLATFORMS format).
 # An empty list accepts any host.
-require_platform() {
+platform_matches() {
     local want=$1 have entry p m hp hm
     [ -n "$want" ] || return 0
     have=$(platforms)
@@ -117,6 +117,14 @@ require_platform() {
             if [ "$hp" = "$p" ] && { [ -z "$m" ] || [ "$hm" = "$m" ]; }; then return 0; fi
         done <<< "$have"
     done
+    return 1
+}
+
+# require_platform "list": 2, with the reason, if no platform of this host matches the list.
+require_platform() {
+    local want=$1 have hp hm
+    platform_matches "$want" && return 0
+    have=$(platforms)
     if [ -z "$have" ]; then
         err "not a Proxmox host (neither pve-manager nor proxmox-backup-server installed)"
     else

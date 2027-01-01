@@ -16,10 +16,12 @@ set -euo pipefail
 require_root || exit 2
 if [ -z "$S" ]; then
     fail=0
-    for c in python3 systemctl systemd-analyze; do
+    for c in systemctl systemd-analyze; do
         command -v "$c" >/dev/null 2>&1 || { err "$c missing"; fail=1; }
     done
-    [ -d /root/claude ] || { err "/root/claude missing (pin install claude-env)"; fail=1; }
+    # Dependencies: in a dry-run pin has already listed them as missing.
+    [ "$PIN_DRY_RUN" = 1 ] || command -v python3 >/dev/null 2>&1 || { err "python3 missing"; fail=1; }
+    [ "$PIN_DRY_RUN" = 1 ] || [ -d /root/claude ] || { err "/root/claude missing (pin install claude-env)"; fail=1; }
     [ "$fail" -eq 0 ] || exit 2
     [ -x /usr/sbin/sendmail ] || warn "/usr/sbin/sendmail missing: no mail notifications"
 fi

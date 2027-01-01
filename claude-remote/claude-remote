@@ -129,7 +129,7 @@ password() {
             printf '%s' "$REPLY" | password_tool set || { echo "Password not stored."; return 1; }
             REPLY=""
             journal "operator password set"
-            echo "operator password: on — asked by start, restart, limit and autostart on" ;;
+            echo "operator password: on — asked by start, restart, limit <time>, limit off and autostart on" ;;
         remove)
             operator_only "password remove" || return 2
             [ -e "$PASSWORD" ] || { echo "operator password: off"; return 0; }

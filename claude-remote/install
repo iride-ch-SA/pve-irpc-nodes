@@ -44,7 +44,7 @@ if [ -z "$S" ]; then
     bin=${claude_bin:-/root/.local/bin/claude}
     [ -x "$bin" ] || [ "$PIN_DRY_RUN" = "1" ] || warn "Claude Code not found at $bin"
     dir=${workdir:-/root/claude}
-    [ -d "$dir" ] || warn "working folder $dir missing: create it before 'claude-remote start'"
+    [ -d "$dir" ] || [ "$PIN_DRY_RUN" = "1" ] || warn "working folder $dir missing: create it before 'claude-remote start'"
 fi
 
 # 2. Plan: one line per change.

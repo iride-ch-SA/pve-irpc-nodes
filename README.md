@@ -72,6 +72,7 @@ ln -sfn /opt/pve-irpc-nodes/pin /usr/local/sbin/pin
 | `pin list` | available tools: name, version, description |
 | `pin status [<tool>]` | one line per tool, plus the checks that are not ok; with `<tool>`, every check and the data recorded at installation |
 | `pin install <tool> [--dry-run] [--yes] [--diff] [--update-lists] [options]` | platform and dependency check, then installation: one line per change and one confirmation; also updates a single tool after `pin update --no-tools` |
+| `pin install --all [--dry-run] [--yes] [--diff] [--update-lists]` | every tool suited to the host, new or to be updated: one plan, one confirmation (see "Installing every tool") |
 | `pin uninstall <tool> [--dry-run] [--yes] [--diff] [options]` | removal, with backup; dependencies are left in place |
 | `pin version` | ref and commit of the clone |
 
@@ -109,6 +110,19 @@ terminal, confirmations are given with `--yes`, otherwise the operation is cance
   diverging (code `2`).
 - `pin uninstall` never removes dependencies: they may be used by other tools or by the operator.
 
+### Installing every tool
+
+`pin install --all` runs `pin install` for every tool of the clone, dependencies first:
+
+- the plan of every tool is shown first, then one confirmation (code `3` if refused). Tools already
+  installed and consistent are only listed; a new version, or files that differ from the clone, are updated
+  as `pin install <tool>` would, with a backup. The options in `TOOL_UPDATE_OPTIONS` are given again;
+- left out, and listed: tools for another platform; tools that ask the operator for data at the first
+  installation (`TOOL_ASKS`, now only `mail-relay`), with the command to run. This is not an error;
+- installed is not configured: `nas-access setup`, `claude-remote login` and `start` remain to the operator;
+- a tool that fails does not stop the others, except those that need it: code `1`, with the names;
+- options of a single tool are refused (code `2`): install that tool first, with its options.
+
 ### Updating
 
 `pin update` updates the clone and then the tools installed on the node:
@@ -138,7 +152,9 @@ A tool is a sub-folder with `tool.conf` and three executables: `install`, `unins
   `TOOL_DEPENDS_APT` is included in the plan, and they are installed with `pin install <tool> --yes`
   after the single confirmation). Optional `TOOL_UPDATE_OPTIONS`:
   options of `install` without a value that `pin update` gives again if they were used at the last
-  installation (`--no-banner`); other choices must be kept by the tool in its configuration. The older `TOOL_REQUIRES_PVE=<major>` is still read as `TOOL_PLATFORMS="pve:<major>"`.
+  installation (`--no-banner`); other choices must be kept by the tool in its configuration. Optional
+  `TOOL_ASKS`: what `install` asks the operator at the first installation; `pin install --all` then leaves
+  the tool out. The older `TOOL_REQUIRES_PVE=<major>` is still read as `TOOL_PLATFORMS="pve:<major>"`.
 - Optional executable `deps`, for dependencies that are not Debian packages: `deps check [options]`
   prints `ok|missing <name> <detail>` lines and returns `0` if everything is present, `1` if something
   is missing; `deps install [options]` installs what is missing and returns `0`, `1` on error, `2` if it
@@ -167,6 +183,9 @@ export PIN_SYSROOT=$(mktemp -d); mkdir -p "$PIN_SYSROOT/root"
 `bash tests/pin-update-tests.sh` covers `pin update` with a temporary origin and `PIN_SYSROOT`: 22 cases
 passed, 2026-12-31, in a container. On a Proxmox VE 9 node, 2026-12-31: `pin update` from the previous
 `pin` (tools only listed), then again: two tools updated with one confirmation.
+
+`bash tests/pin-install-all-tests.sh` covers `pin install --all` in the same way, with a fake `dpkg-query` for the
+platform: 31 cases passed, 2027-01-01, in a container. Not yet run on a Proxmox node.
 
 ## Conventions
 

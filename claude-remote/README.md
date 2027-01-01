@@ -106,9 +106,10 @@ claude-remote autostart on        # start at boot; off by default
 Hooks instead of an MCP server: the state reaches the agent without the agent asking for it, and no
 process stays resident.
 
-`start`, `restart`, `limit <time>`, `autostart on|off` and `password` are refused inside Claude Code.
-`stop` is allowed. `claude-remote password set` adds a password to `start`, `restart`, `limit <time>` and
-`autostart on`; off by default, stored as a scrypt hash.
+`start`, `restart`, `limit <time>`, `limit off`, `autostart on|off` and `password set|remove` are refused
+inside Claude Code.
+`stop` is allowed. `claude-remote password set` adds a password to `start`, `restart`, `limit <time>`,
+`limit off` and `autostart on`; off by default, stored as a scrypt hash.
 
 **Not a security boundary.** The agent is root: it could change the script, the timer, the hooks or the
 password file. These checks stop mistakes and initiatives, not a deliberate bypass. The confirmation
@@ -205,8 +206,8 @@ and the closing line).
 
 ## Tests
 
-Facts, 2027-01-01, version 0.8.0, container without Proxmox: `tests/control-tests.sh` (fake `systemctl`,
-`systemd-run` and Claude Code), 105 cases passed: time limit, start at boot before and after the limit,
+Facts, 2027-01-01, version 0.8.1 (texts only, after 0.8.0), container without Proxmox: `tests/control-tests.sh` (fake `systemctl`,
+`systemd-run` and Claude Code), 107 cases passed: time limit, start at boot before and after the limit,
 refusals to the agent, password, hooks, settings of Claude Code kept and restored; `pin` cycle in the
 sandbox.
 
