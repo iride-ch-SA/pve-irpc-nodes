@@ -100,6 +100,7 @@ import json, os, sys
 
 mode, path, out = sys.argv[1:4]
 CALL = "/usr/local/sbin/claude-remote hook "
+# Each one also with a path in front, such as /usr/local/sbin/qga-ps or the copy in the clone.
 CONFIRM = ["pin install", "pin update", "pin uninstall", "qga-ps", "qga-sh", "nas-access run",
            "nas-access api write", "mail-relay test"]
 
@@ -112,7 +113,7 @@ OURS = {
     "SessionStart": [{"hooks": [handler("context")]}],
     "UserPromptSubmit": [{"hooks": [handler("context")]}],
     "PostToolUse": [{"hooks": [handler("warn")]}],
-    "PreToolUse": [{"matcher": "Bash", "hooks": [handler("confirm", **{"if": "Bash(%s *)" % c}) for c in CONFIRM]}],
+    "PreToolUse": [{"matcher": "Bash", "hooks": [handler("confirm", **{"if": "Bash(%s *)" % c}) for c in CONFIRM + ["*/" + c for c in CONFIRM]]}],
 }
 open(out, "w").close()
 try:

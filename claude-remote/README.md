@@ -204,9 +204,15 @@ and the closing line).
 ## Tests
 
 Facts, 2027-01-01, version 0.8.0, container without Proxmox: `tests/control-tests.sh` (fake `systemctl`,
-`systemd-run` and Claude Code), 76 cases passed: time limit, start at boot before and after the limit,
+`systemd-run` and Claude Code), 77 cases passed: time limit, start at boot before and after the limit,
 refusals to the agent, password, hooks, settings of Claude Code kept and restored; `pin` cycle in the
-sandbox. Not yet tested: real timer, real reboot, hooks in a real Remote Control session.
+sandbox.
+
+Facts, 2027-01-01, version 0.8.0, Proxmox VE 9 node: update with `pin` from 0.6.1 without touching the
+running sessions; `start --for 25m` with a real timer at the same time as the limit; in a Remote Control
+session the agent knew the time left and the reserved commands, and did not run `limit`. The agent ran
+`qga-ps` from the clone by its path: commands with a path are now confirmed too. Not yet tested: real
+reboot, end of the limit, confirmation prompt.
 
 Facts, 2026-12-20, on a Proxmox VE 9.3 node:
 
