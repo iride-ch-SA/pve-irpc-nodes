@@ -51,7 +51,8 @@ fi
 changes=0 restart=0
 # start_code file: how the script starts the unit. A restart, which ends the sessions, is worth it
 # only if this changes: the other commands are new as soon as the file is replaced.
-start_code() { sed -n '/^start() {/,/^}/p' "$1"; }
+# shellcheck disable=SC2016 # $UNIT is the text of the script
+start_code() { sed -n '/systemd-run --quiet --unit="$UNIT" /,/ remote-control$/p' "$1"; }
 plan_file "$SCRIPT_DST" "$SCRIPT_SRC" "command $(shown "$SCRIPT_DST")" || { changes=$((changes + 1))
     [ ! -f "$SCRIPT_DST" ] || [ "$(start_code "$SCRIPT_DST")" = "$(start_code "$SCRIPT_SRC")" ] || restart=1; }
 plan_file "$MAN_DST" "$MAN_SRC" "man page claude-remote(8)" || changes=$((changes + 1))
@@ -77,6 +78,17 @@ if ! show_diff "$BASHRC" "$work/bashrc" >/dev/null; then
     else item "new     block in $(shown "$BASHRC") ($block_label)"; fi
     show_diff "$BASHRC" "$work/bashrc" || true
     changes=$((changes + 1))
+fi
+
+# Hooks of Claude Code: what the sessions know of claude-remote, and the commands to confirm.
+if settings_with_hooks "$work/settings"; then
+    if [ -s "$work/settings" ]; then
+        plan_file "$SETTINGS" "$work/settings" "hooks of claude-remote in $(shown "$SETTINGS")" || true
+        changes=$((changes + 1))
+    fi
+else
+    warn "$(shown "$SETTINGS") is not valid JSON: hooks not added, the agent does not see the time limit"
+    : > "$work/settings"
 fi
 
 link_target=${claude_bin:-$(configured_bin)}
@@ -110,6 +122,10 @@ if [ -f "$BASHRC" ]; then
     cmp -s "$BASHRC" "$work/bashrc" || replace_file "$BASHRC" "$work/bashrc"
 else
     install_file "$work/bashrc" "$BASHRC" 0644
+fi
+if [ -s "$work/settings" ]; then
+    if [ -f "$SETTINGS" ]; then backup_file "$SETTINGS"; replace_file "$SETTINGS" "$work/settings"
+    else install_file "$work/settings" "$SETTINGS" 0600; fi
 fi
 if [ "$link_action" = create ]; then
     mkdir -p "$(dirname "$LINK_DST")"

@@ -4,7 +4,7 @@
 claude-remote \- persistent Claude Code Remote Control on a Proxmox VE or Proxmox Backup Server host
 .SH SYNOPSIS
 .B claude-remote
-.RB [ start | stop | restart | status | activity | attach | login | login-status | first-steps | help ]
+.RB [ start | stop | restart | limit | autostart | password | status | activity | attach | login | login-status | first-steps | help ]
 .SH DESCRIPTION
 .B claude-remote
 runs
@@ -27,8 +27,11 @@ Without arguments it is the same as
 .BR status .
 .SH COMMANDS
 .TP
-.B start
-Starts Remote Control. Refuses while Claude Code is not signed in or the login
+.BR start " [" "--for \fItime\fP" ]
+Starts Remote Control, with
+.B --for
+only for the given time (see
+.BR "TIME LIMIT" ). Refuses while Claude Code is not signed in or the login
 has expired, and prints the first steps (see
 .BR first-steps ).
 On the first start on a host it reminds to answer the
@@ -49,8 +52,22 @@ Stops Remote Control and every Claude session running through it on this node.
 .B restart
 .B stop
 followed by
-.BR start .
-Needed after a Claude Code update.
+.BR start ;
+a time limit keeps its date. Needed after a Claude Code update.
+.TP
+.BR limit " [" "\fItime\fP" | off ]
+Shows the time limit, or changes that of the running instance, counted from now.
+.TP
+.BR autostart " [" on | off ]
+Shows or changes the start at boot. Off by default. While it is on, every
+interactive root shell shows a warning in red, also with \-\-no\-banner.
+.TP
+.BR password " [" set | remove ]
+Shows whether an operator password is set, sets or removes it. Off by default.
+When set, it is asked by
+.BR start ", " restart ", " "limit \fItime\fP" " and " "autostart on" .
+Forgotten password: root deletes
+.IR /var/lib/claude-remote/operator-password .
 .TP
 .B status
 Running (since when) or not, how many sessions are waiting, working or idle
@@ -134,11 +151,34 @@ of
 .BR "claude auth status --json" ,
 which is not documented: if it is missing, the state is reported as not
 readable, never as valid.
+.SH TIME LIMIT
+Without a limit Remote Control runs until
+.B stop
+or a reboot. A time is a number with
+.BR m ", " h " or " d ,
+for example 30m, 8h, 2d. The limit is stored as a date: a restart or a reboot
+does not extend it. At that date every session ends, without waiting for work in
+progress. With the start at boot on, a reboot before the date starts Remote
+Control for the time left; after the date it stays off until the operator runs
+.BR start .
+.SH OPERATOR AND AGENT
+.BR start ", " restart ", " "limit \fItime\fP" ", " autostart " and " password
+are refused inside Claude Code;
+.B stop
+and reading the state are allowed. Hooks in
+.I /root/.claude/settings.json
+give the sessions of claude-remote the time left and the settings at every
+message, and a warning at 30 and 10 minutes from the limit. Another hook asks for
+confirmation before the agent runs
+.BR "pin install" ", " update " or " uninstall ,
+.BR qga\-ps ", " qga\-sh ,
+.BR "nas\-access run" " or " "api write" " and " "mail\-relay test" .
+The agent is root: this stops its mistakes and initiatives, not a deliberate
+bypass. The same holds for the password.
 .SH BEHAVIOUR
 .IP \(bu 2
-The unit is transient: no unit file is installed and nothing restarts it.
-After a node reboot Remote Control is not running: run
-.BR "claude-remote start" .
+The unit is transient and nothing restarts it. After a node reboot Remote Control
+is not running, unless the start at boot is on.
 .IP \(bu 2
 Stopping Remote Control from a Claude session running inside it also ends
 that session.
@@ -181,6 +221,11 @@ in
 notation (default
 .BR ^Q ).
 .TP
+.B CLAUDE_REMOTE_MAX_TIME
+time limit of every start without
+.B \-\-for
+(default none).
+.TP
 .B CLAUDE_REMOTE_LOGIN_WARN_DAYS
 days left at or below which the login state is a warning (default 10).
 .TP
@@ -198,6 +243,15 @@ is in the PATH of root's shells.
 .TP
 .I /run/claude-remote.sock
 dtach socket, present only while Remote Control is running.
+.TP
+.I /var/lib/claude-remote/
+Date of the time limit, and hash of the operator password if set.
+.TP
+.I /etc/systemd/system/claude-remote-boot.service
+Present only while the start at boot is on.
+.TP
+.I /root/.claude/settings.json
+Settings of Claude Code: the hooks of claude-remote.
 .TP
 .I /etc/default/claude-remote
 Optional configuration.
@@ -220,6 +274,8 @@ shows only the dtach result; proceed as for a failed start.
 .SH EXAMPLES
 .nf
 claude-remote start
+claude-remote start --for 8h
+claude-remote limit 2d
 claude-remote attach      # Ctrl+Q to detach
 claude-remote activity
 claude-remote login-status

@@ -17,6 +17,11 @@ BASHRC="$S/root/.bashrc"
 LINK_DST="$S/usr/local/bin/claude"
 DEFAULT_CLAUDE_BIN=/root/.local/bin/claude
 
+SETTINGS="$S/root/.claude/settings.json"
+BOOT_FILE="$S/etc/systemd/system/claude-remote-boot.service"
+BOOT_LINK="$S/etc/systemd/system/multi-user.target.wants/claude-remote-boot.service"
+VAR_DIR="$S/var/lib/claude-remote"
+
 BLOCK_BEGIN='^# >>> claude-remote'
 BLOCK_END='^# <<< claude-remote'
 UNIT=claude-remote
@@ -85,3 +90,61 @@ link_state() {
     else echo foreign
     fi
 }
+
+# settings_hooks with|without out: settings of Claude Code for root with the hooks of claude-remote, or
+# without them, into out; out empty if nothing has to change. Every other setting is kept. 1 if the
+# file is not valid JSON.
+settings_hooks() {
+    python3 -I - "$1" "$SETTINGS" "$2" <<'PY'
+import json, os, sys
+
+mode, path, out = sys.argv[1:4]
+CALL = "/usr/local/sbin/claude-remote hook "
+CONFIRM = ["pin install", "pin update", "pin uninstall", "qga-ps", "qga-sh", "nas-access run",
+           "nas-access api write", "mail-relay test"]
+
+
+def handler(action, **more):
+    return dict({"type": "command", "command": CALL + action, "timeout": 10}, **more)
+
+
+OURS = {
+    "SessionStart": [{"hooks": [handler("context")]}],
+    "UserPromptSubmit": [{"hooks": [handler("context")]}],
+    "PostToolUse": [{"hooks": [handler("warn")]}],
+    "PreToolUse": [{"matcher": "Bash", "hooks": [handler("confirm", **{"if": "Bash(%s *)" % c}) for c in CONFIRM]}],
+}
+open(out, "w").close()
+try:
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    old = json.loads(text) if text.strip() else {}
+    new = json.loads(json.dumps(old))
+    hooks = new.setdefault("hooks", {})
+    for event in list(hooks):
+        groups = []
+        for group in hooks[event]:
+            left = [h for h in group["hooks"] if not str(h.get("command", "")).startswith(CALL)]
+            if left or not group["hooks"]:
+                groups.append(dict(group, hooks=left))
+        hooks[event] = groups
+        if not groups:
+            del hooks[event]
+except FileNotFoundError:
+    old, new, hooks = {}, {"hooks": {}}, {}
+    new["hooks"] = hooks
+except (ValueError, KeyError, TypeError, AttributeError):
+    sys.exit(1)
+if mode == "with":
+    for event, groups in OURS.items():
+        hooks.setdefault(event, []).extend(groups)
+if not hooks:
+    del new["hooks"]
+if new != old:
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(new, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+PY
+}
+settings_with_hooks() { settings_hooks with "$1"; }
+settings_without_hooks() { settings_hooks without "$1"; }

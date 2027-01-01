@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# fake-systemctl — systemctl and systemd-run (by the name it is called with) for control-tests.sh:
+# units are files in $FAKE_UNITS, calls are recorded in $FAKE_UNITS/../calls.
+echo "$(basename "$0") $*" >> "$FAKE_UNITS/../calls"
+if [ "$(basename "$0")" = systemd-run ]; then
+    for a in "$@"; do case "$a" in
+        --unit=*) unit=${a#--unit=} ;;
+        --on-calendar=*) [ ! -e "$FAKE_UNITS/../no-timer" ] || exit 1; unit=$unit.timer ;;
+    esac; done
+    echo "$*" > "$FAKE_UNITS/$unit"
+    exit 0
+fi
+case "$1" in
+    is-active) [ -e "$FAKE_UNITS/${*: -1}" ] ;;
+    stop) rm -f "$FAKE_UNITS/$2" ;;
+    enable) mkdir -p "$FAKE_ETC/multi-user.target.wants"; ln -sf "$FAKE_ETC/$3" "$FAKE_ETC/multi-user.target.wants/$3" ;;
+    *) ;;
+esac

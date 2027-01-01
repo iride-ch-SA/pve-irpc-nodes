@@ -6,7 +6,7 @@ Tools without an entry have no options and no configuration file.
 | Tool | Option | Default | Allowed values | Effect |
 |---|---|---|---|---|
 | `claude-env` | `--lang` | language already installed, otherwise `it` | `it`, `en` | language of `CLAUDE.md` and of the first task |
-| `claude-remote` | `--no-banner` | banner on | | leaves `/root/.bashrc` without the state banner; the block keeps the line that adds `~/.local/bin` to the `PATH` |
+| `claude-remote` | `--no-banner` | banner on | | leaves `/root/.bashrc` without the state banner; the block keeps the `PATH` line and the red warning of the start at boot |
 | `claude-remote` | `--workdir` | `/root/claude` | folder | `CLAUDE_REMOTE_WORKDIR` |
 | `claude-remote` | `--claude-bin` | `/root/.local/bin/claude` | path | `CLAUDE_REMOTE_BIN` |
 | `claude-remote` | `--claude-channel` | `stable` | `stable`, `latest`, version | Claude Code version installed as a dependency |
@@ -32,6 +32,7 @@ Written only with `--workdir` or `--claude-bin`; without the file the defaults a
 | `CLAUDE_REMOTE_WORKDIR` | path | `/root/claude` | folder served by Remote Control |
 | `CLAUDE_REMOTE_BIN` | path | `/root/.local/bin/claude` | Claude Code executable |
 | `CLAUDE_REMOTE_DETACH_KEY` | key | `^Q` | detach key of `claude-remote attach` |
+| `CLAUDE_REMOTE_MAX_TIME` | time | empty | time limit of every start without `--for`, such as `8h` or `2d`; empty for none |
 | `CLAUDE_REMOTE_LOGIN_WARN_DAYS` | integer | `10` | remaining days at which `login-status` returns `1` |
 | `CLAUDE_REMOTE_LOGIN_CRIT_DAYS` | integer | `2` | remaining days at which `login-status` returns `2` |
 

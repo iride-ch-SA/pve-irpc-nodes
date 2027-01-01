@@ -144,6 +144,10 @@ Statuses: `ok`, `warning`, `failed`, `needs_operator`, `timeout`, `skipped-login
 | `claude-task assist --review <file> [--request '…'] [--fields a,b]` | review, or a change asked in words, as JSON: verdict, summary, changes (field, reason, new value), questions |
 | `claude-task-new [<id>]` | form to write or edit a task (see above) |
 
+`add`, `enable` and `run` are refused inside Claude Code: a task starts the agent again, also after
+`claude-remote` has been stopped or its time is over. The agent can write the task file; the operator
+registers it. The agent is root: this stops its initiatives, not a deliberate bypass.
+
 `assist` starts Claude Code like a run (`dontAsk`, the read-only commands, the denied options) but
 without any `Edit` rule: the agent reads and answers, it writes nothing. Prompt:
 `/usr/local/share/claude-task/assist-prompt.md`; it uses the login and the limits of the subscription.
@@ -239,6 +243,9 @@ the time zone UTC and Europe/Zurich: 106 cases passed. Fixed:
 - `sort --compress-program` (runs a program) and the shortened forms of `--output` added to
   `denied-commands`; the rules have not been tried with the real Claude Code;
 - `claude-task-new` no longer writes a `__pycache__` folder next to `claude-task`.
+
+Facts, 2027-01-01, version 0.3.0, same tests in a container: 111 cases passed, including the refusals to
+the agent.
 
 Not yet tested: installation through `pin` on a real node, the form used by a person in a real terminal, real timers and the check timer, delivery of the
 mail outside the host, a run reaching `max_duration`, two tasks at the same time (lock),

@@ -15,8 +15,10 @@ banner and in `login-status`, and its interactive renewal with `claude-remote lo
 sessions are doing, with `claude-remote activity`.
 
 Out of scope: updating Claude Code (its own auto-updater does it), trusting the working folder
-(interactive, done once by the operator), unattended renewal of the login, starting Remote Control at
-boot.
+(interactive, done once by the operator), unattended renewal of the login.
+
+The agent is started on purpose, works, and is stopped. The start at boot exists for the cases that need
+it, is off by default and is shown in red in every shell while it is on.
 
 ## Requirements and dependencies
 
@@ -56,8 +58,8 @@ boot.
   `HOME=/root` and a `PATH` that includes the Claude Code folder; the unit executes
   `dtach -N /run/claude-remote.sock claude remote-control`. The unit lives in `system.slice`, outside the
   login session of the web shell, and dtach gives Claude a terminal that can be attached to later.
-- The unit is **transient**: no unit file is installed, nothing restarts it, it does not survive a node
-  reboot. Starting and stopping are explicit operator actions.
+- The unit is **transient**: nothing restarts it, and it does not survive a node reboot unless the
+  operator turned on the start at boot. Starting is an explicit operator action.
 - `start` refuses to run if a `claude remote`, `remote-control` or `rc` started by hand is running:
   Claude Code allows one Remote Control per folder ("This folder is already served by a terminal
   `claude remote-control` on this device").
@@ -66,8 +68,50 @@ boot.
 - Claude's output goes to the dtach terminal, not to the journal; `journalctl -u claude-remote` only shows
   the dtach result.
 
-Commands: `start`, `stop`, `restart`, `status`, `activity`, `attach`, `login`, `login-status`, `first-steps`, `help` — see
+Commands: `start`, `stop`, `restart`, `limit`, `autostart`, `password`, `status`, `activity`, `attach`, `login`, `login-status`, `first-steps`, `help` — see
 `man claude-remote`.
+
+### Time limit and start at boot
+
+```sh
+claude-remote start --for 8h      # minutes, hours or days: 30m, 8h, 2d
+claude-remote limit 2d            # change it while running, from now; off removes it
+claude-remote autostart on        # start at boot; off by default
+```
+
+- Without a limit Remote Control runs until `stop` or a reboot. `CLAUDE_REMOTE_MAX_TIME` in
+  `/etc/default/claude-remote` gives a limit to every start without `--for`.
+- The limit is a date in `/var/lib/claude-remote/deadline`; a transient timer, `claude-remote-stop.timer`,
+  stops the unit then, without waiting for work in progress. If the timer cannot be set, `start` fails.
+- A restart or a reboot does not extend the limit. With the start at boot on, a reboot before the date
+  starts Remote Control for the time left; after it, it stays off until the operator runs `start`.
+- `autostart on` writes and enables `claude-remote-boot.service`, which runs `claude-remote start --boot`
+  once the network is up, with up to 10 attempts a minute apart. It acts at boot only: Claude Code ends
+  Remote Control after about 10 minutes without network
+  ([documentation](https://code.claude.com/docs/en/remote-control)), and nothing restarts it then.
+- The banner shows the time left. The red warning of the start at boot is there also with `--no-banner`.
+
+### What the agent knows and what it cannot do
+
+`pin install` adds hooks to `/root/.claude/settings.json`, keeping every other setting
+([hooks](https://code.claude.com/docs/en/hooks)):
+
+| Hook | Effect |
+|---|---|
+| `SessionStart`, `UserPromptSubmit` | sessions of claude-remote get the time left, the start at boot and the commands reserved to the operator |
+| `PostToolUse` | one warning at 30 and one at 10 minutes from the limit |
+| `PreToolUse` | confirmation of the operator, also in auto mode, for `pin install`, `update`, `uninstall`, `qga-ps`, `qga-sh`, `nas-access run`, `nas-access api write`, `mail-relay test`; not in `claude-task` runs, which have their own list |
+
+Hooks instead of an MCP server: the state reaches the agent without the agent asking for it, and no
+process stays resident.
+
+`start`, `restart`, `limit <time>`, `autostart on|off` and `password` are refused inside Claude Code.
+`stop` is allowed. `claude-remote password set` adds a password to `start`, `restart`, `limit <time>` and
+`autostart on`; off by default, stored as a scrypt hash.
+
+**Not a security boundary.** The agent is root: it could change the script, the timer, the hooks or the
+password file. These checks stop mistakes and initiatives, not a deliberate bypass. The confirmation
+recognises the usual form of a command, not every way to run it.
 
 ### Activity of the sessions
 
@@ -132,7 +176,10 @@ renewal, an abandoned login leaves the credentials unchanged.
 | `/usr/local/share/man/man8/claude-remote.8` | 0644 | man page |
 | `/root/.bashrc` | unchanged | block between `# >>> claude-remote` and `# <<< claude-remote <<<`, appended at the end: `~/.local/bin` added to the `PATH` when missing (the native installer of Claude Code asks for it and warns at every start otherwise), then the state banner, printed only in interactive shells. With `--no-banner` the block holds the `PATH` line only |
 | `/usr/local/bin/claude` | symlink | to the Claude Code executable (default `/root/.local/bin/claude`), so that `claude` works in root's shells: the native installer does not add `~/.local/bin` to the `PATH`. Created only if the path is free; an existing file or a link elsewhere is left alone and reported. Removed by `uninstall` only if it is still this link |
-| `/etc/default/claude-remote` | 0644 | only with `--workdir` or `--claude-bin`: `CLAUDE_REMOTE_WORKDIR`, `CLAUDE_REMOTE_BIN` (`CLAUDE_REMOTE_DETACH_KEY`, `CLAUDE_REMOTE_LOGIN_WARN_DAYS`, `CLAUDE_REMOTE_LOGIN_CRIT_DAYS` can be added by hand) |
+| `/root/.claude/settings.json` | unchanged, 0600 if new | hooks that call `claude-remote hook`; removed by `uninstall` |
+| `/var/lib/claude-remote/` | 0700 | only with a time limit or a password: `deadline`, `operator-password` (0600) |
+| `/etc/systemd/system/claude-remote-boot.service` | 0644 | only while the start at boot is on |
+| `/etc/default/claude-remote` | 0644 | only with `--workdir` or `--claude-bin`: `CLAUDE_REMOTE_WORKDIR`, `CLAUDE_REMOTE_BIN` (`CLAUDE_REMOTE_DETACH_KEY`, `CLAUDE_REMOTE_LOGIN_WARN_DAYS`, `CLAUDE_REMOTE_LOGIN_CRIT_DAYS`, `CLAUDE_REMOTE_MAX_TIME` can be added by hand) |
 
 ## Installation
 
@@ -155,6 +202,11 @@ Manual installation: copy `claude-remote` (0755) and `claude-remote.8` (0644) to
 and the closing line).
 
 ## Tests
+
+Facts, 2027-01-01, version 0.8.0, container without Proxmox: `tests/control-tests.sh` (fake `systemctl`,
+`systemd-run` and Claude Code), 76 cases passed: time limit, start at boot before and after the limit,
+refusals to the agent, password, hooks, settings of Claude Code kept and restored; `pin` cycle in the
+sandbox. Not yet tested: real timer, real reboot, hooks in a real Remote Control session.
 
 Facts, 2026-12-20, on a Proxmox VE 9.3 node:
 
