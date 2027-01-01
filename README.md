@@ -185,7 +185,9 @@ passed, 2026-12-31, in a container. On a Proxmox VE 9 node, 2026-12-31: `pin upd
 `pin` (tools only listed), then again: two tools updated with one confirmation.
 
 `bash tests/pin-install-all-tests.sh` covers `pin install --all` in the same way, with a fake `dpkg-query` for the
-platform: 31 cases passed, 2027-01-01, in a container. Not yet run on a Proxmox node.
+platform: 31 cases passed, 2027-01-01, in a container. On a Proxmox VE 9 node, 2027-01-01: dry-run, then
+four tools installed with one confirmation, three already installed left as they were, `mail-relay` left
+out. Not yet run on Proxmox Backup Server.
 
 ## Conventions
 
