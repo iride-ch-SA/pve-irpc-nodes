@@ -113,6 +113,7 @@ OURS = {
     "SessionStart": [{"hooks": [handler("context")]}],
     "UserPromptSubmit": [{"hooks": [handler("context")]}],
     "PostToolUse": [{"hooks": [handler("warn")]}],
+    "PostToolUseFailure": [{"hooks": [handler("warn")]}],
     "PreToolUse": [{"matcher": "Bash", "hooks": [handler("confirm", **{"if": "Bash(%s *)" % c}) for c in CONFIRM + ["*/" + c for c in CONFIRM]]}],
 }
 open(out, "w").close()

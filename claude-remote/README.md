@@ -99,7 +99,7 @@ claude-remote autostart on        # start at boot; off by default
 | Hook | Effect |
 |---|---|
 | `SessionStart`, `UserPromptSubmit` | sessions of claude-remote get the time left, the start at boot and the commands reserved to the operator |
-| `PostToolUse` | one warning at 30 and one at 10 minutes from the limit |
+| `PostToolUse`, `PostToolUseFailure` | one warning at 30 and one at 10 minutes from the limit |
 | `PreToolUse` | confirmation of the operator, also in auto mode, for `pin install`, `update`, `uninstall`, `qga-ps`, `qga-sh`, `nas-access run`, `nas-access api write`, `mail-relay test`; not in `claude-task` runs, which have their own list |
 
 Hooks instead of an MCP server: the state reaches the agent without the agent asking for it, and no
@@ -204,13 +204,14 @@ and the closing line).
 ## Tests
 
 Facts, 2027-01-01, version 0.8.0, container without Proxmox: `tests/control-tests.sh` (fake `systemctl`,
-`systemd-run` and Claude Code), 77 cases passed: time limit, start at boot before and after the limit,
+`systemd-run` and Claude Code), 78 cases passed: time limit, start at boot before and after the limit,
 refusals to the agent, password, hooks, settings of Claude Code kept and restored; `pin` cycle in the
 sandbox.
 
 Facts, 2027-01-01, version 0.8.0, Proxmox VE 9 node: update with `pin` from 0.6.1 without touching the
 running sessions; `start --for 25m` with a real timer at the same time as the limit; in a Remote Control
-session the agent knew the time left and the reserved commands, and did not run `limit`. The agent ran
+session the agent knew the time left and the reserved commands, and did not run `limit`. The warning
+arrived after a successful command and not after a failed one: fixed. The agent ran
 `qga-ps` from the clone by its path: commands with a path are now confirmed too. Not yet tested: real
 reboot, end of the limit, confirmation prompt.
 

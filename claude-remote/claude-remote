@@ -279,10 +279,10 @@ EOT
 # --- Hooks of Claude Code -----------------------------------------------------------------------
 # Called by the hooks that pin writes in /root/.claude/settings.json.
 #   context  SessionStart, UserPromptSubmit: state of the settings, as text for the agent
-#   warn     PostToolUse: once per session at 30 and at 10 minutes from the deadline
+#   warn     PostToolUse, PostToolUseFailure: once per session at 30 and at 10 minutes from the deadline
 #   confirm  PreToolUse: asks the operator to confirm the command
 hook() {
-    local d left t session mark
+    local d left t input session event=PostToolUse mark
     case "${1:-}" in
         context)
             inside_unit || return 0
@@ -296,12 +296,14 @@ hook() {
             [ -n "$d" ] && inside_unit || return 0
             left=$((d - $(date +%s)))
             if [ "$left" -le 600 ]; then t=10; elif [ "$left" -le 1800 ]; then t=30; else return 0; fi
-            session=$(head -c 2000 | grep -o '"session_id": *"[0-9A-Za-z-]*"' | head -n1 | cut -d'"' -f4) || true
+            input=$(head -c 2000)
+            ! grep -q '"hook_event_name": *"PostToolUseFailure"' <<< "$input" || event=PostToolUseFailure
+            session=$(grep -o '"session_id": *"[0-9A-Za-z-]*"' <<< "$input" | head -n1 | cut -d'"' -f4) || true
             mark="$CLAUDE_REMOTE_RUN/$d-$t-${session:-unknown}"
             [ ! -e "$mark" ] || return 0
             install -d -m 0700 "$CLAUDE_REMOTE_RUN"; : > "$mark"
             [ "$left" -gt 0 ] || left=0
-            printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"claude-remote stops in %s and this session ends with it. Bring the work to a safe state, record what is left to do, and tell the operator. Only the operator can extend the time (claude-remote limit)."}}\n' "$(span "$left")" ;;
+            printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"claude-remote stops in %s and this session ends with it. Bring the work to a safe state, record what is left to do, and tell the operator. Only the operator can extend the time (claude-remote limit)."}}\n' "$event" "$(span "$left")" ;;
         confirm)
             # An unattended task has its own list, approved by the operator at registration.
             ! grep -q '/claude-task-[^/]*\.service' "$CLAUDE_REMOTE_CGROUP" 2>/dev/null || return 0
