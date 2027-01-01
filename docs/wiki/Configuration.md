@@ -1,4 +1,4 @@
-<!-- doc-source: 39bb7be */install claude-remote/deps claude-remote/claude-remote claude-task/defaults claude-task/claude-task nas-access/nas-access mail-relay/providers/* -->
+<!-- doc-source: 68ef311 */install claude-remote/deps claude-remote/claude-remote claude-task/defaults claude-task/claude-task nas-access/nas-access mail-relay/providers/* -->
 Tools without an entry have no options and no configuration file.
 
 ## Installation options

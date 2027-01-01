@@ -1,4 +1,4 @@
-<!-- doc-source: 39bb7be */install */uninstall */common.sh nas-access/nas-access lib/common.sh -->
+<!-- doc-source: 68ef311 */install */uninstall */common.sh nas-access/nas-access lib/common.sh -->
 Commands are installed in `/usr/local/sbin` with mode `0755`.
 
 ## Common paths
@@ -16,7 +16,7 @@ Commands are installed in `/usr/local/sbin` with mode `0755`.
 | Tool | Files |
 |---|---|
 | `claude-env` | `/root/claude` with `OKF`, `INBOX`, `OUTBOX`, `ARCHIVE` (`0700`); `CLAUDE.md` and `INBOX/00-avvio.md` or `INBOX/00-start.md` (`0600`) |
-| `claude-remote` | `claude-remote`; `/usr/local/share/man/man8/claude-remote.8`; symlink `/usr/local/bin/claude`; block in `/root/.bashrc` (`~/.local/bin` in the `PATH`, state banner); hooks in `/root/.claude/settings.json`; `/var/lib/claude-remote/` with a time limit or a password; optional `/etc/default/claude-remote` |
+| `claude-remote` | `claude-remote`; `/usr/local/share/man/man8/claude-remote.8`; symlink `/usr/local/bin/claude`; block in `/root/.bashrc` (`~/.local/bin` in the `PATH`, state banner); hooks in `/root/.claude/settings.json`; `/var/lib/claude-remote/` (`0700`) with a time limit or a password; `/etc/systemd/system/claude-remote-boot.service` with the start at boot on; optional `/etc/default/claude-remote` |
 | `claude-task` | `claude-task`, `claude-task-new`; `/usr/local/share/claude-task/`; `/etc/default/claude-task`; `/root/claude/TASKS` and `/var/lib/claude-task` (`0700`) |
 | `glow` | Debian package `glow` |
 | `mail-relay` | `mail-relay`; `/etc/default/mail-relay`; `/etc/postfix/mail-relay/`, with the password in `sasl_passwd` (`0600`); parameters in `/etc/postfix/main.cf`, with the initial values in `/var/lib/pve-irpc-nodes/mail-relay/previous-main.cf`; `/etc/aliases.db`, only if missing |
@@ -39,7 +39,7 @@ Commands are installed in `/usr/local/sbin` with mode `0755`.
 | Tool | Precondition | Kept | Deleted without backup |
 |---|---|---|---|
 | `claude-env` | | folders, OKF memory, files that differ from the templates | |
-| `claude-remote` | unit stopped | Claude Code | time limit, operator password |
+| `claude-remote` | unit stopped | Claude Code | time limit, operator password, start at boot |
 | `claude-task` | no registered task | `/root/claude/TASKS`, `/etc/default/claude-task` | |
 | `glow` | APT removes no other package | | |
 | `mail-relay` | | | mailbox password |

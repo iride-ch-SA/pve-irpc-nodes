@@ -17,8 +17,12 @@ for f in "$wiki"/*.md; do
   case "$page" in _*) continue ;; esac
   read -r -a src <<< "$(sed -n '1s/^<!-- doc-source: \(.*\) -->$/\1/p' "$f")"
   if (( ${#src[@]} < 2 )); then echo "$page: doc-source missing"; status=1; continue; fi
-  commits="$(git rev-list --reverse --no-merges "${src[0]}..$ref" -- "${src[@]:1}" 2>/dev/null)" ||
-    die "$page: commit not available: ${src[0]}"
+  # After a squash or a rebase the commit of the branch is not in the history of main.
+  if ! git merge-base --is-ancestor "${src[0]}" "$ref" 2>/dev/null; then
+    echo "$page: commit ${src[0]} is not in the history of $ref"; status=1; continue
+  fi
+  commits="$(git rev-list --reverse --no-merges "${src[0]}..$ref" -- "${src[@]:1}")" ||
+    die "$page: history not readable from ${src[0]}"
   for c in $commits; do
     # Empty for a wiki outside the repository: then every commit counts.
     [[ -z "$(git diff-tree -r --root --no-commit-id --name-only "$c" -- "$f" 2>/dev/null)" ]] || continue

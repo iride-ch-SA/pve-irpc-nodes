@@ -1,4 +1,4 @@
-<!-- doc-source: 39bb7be claude-remote/claude-remote claude-task/claude-task claude-task/claude-task-new mail-relay/mail-relay nas-access/nas-access qga-ps/qga-ps qga-sh/qga-sh -->
+<!-- doc-source: 68ef311 claude-remote/claude-remote claude-task/claude-task claude-task/claude-task-new mail-relay/mail-relay nas-access/nas-access qga-ps/qga-ps qga-sh/qga-sh -->
 `claude-env` installs no command; `glow` is the command of the Debian package.
 
 ## claude-remote
@@ -7,9 +7,9 @@
 |---|---|
 | `start [--for <time>]` | starts Remote Control, without limit or for a time such as `30m`, `8h`, `2d` |
 | `stop`, `restart` | `stop` ends every session; `restart` keeps the date of the time limit |
-| `limit [<time>\|off]` | shows or changes the time limit of the running instance, counted from now |
+| `limit [<time>\|off]` | shows, changes or removes the time limit of the running instance; the time counts from now |
 | `autostart [on\|off]` | shows or changes the start at boot, off by default |
-| `password [set\|remove]` | optional operator password, asked by `start`, `restart`, `limit <time>`, `autostart on` |
+| `password [set\|remove]` | shows, sets or removes the operator password, off by default |
 | `status` | unit state, time limit, sessions by state, start at boot, login state |
 | `activity [--commands]` | what each session is doing; `--commands` adds the command lines, which can contain secrets |
 | `attach` | connects to the Remote Control terminal; detach with `Ctrl+Q` |
@@ -18,7 +18,48 @@
 | `first-steps` | steps of the first start on a host |
 | `help` | manual page `claude-remote(8)` |
 
-`start`, `restart`, `limit <time>`, `autostart on`, `autostart off` and `password` with an argument are refused inside Claude Code.
+Codes of `start`, `restart`, `limit`, `autostart` and `password`: `0` done, `1` not possible or failed, `2` refused, wrong password or usage.
+
+### Time limit
+
+Without a limit Remote Control runs until `stop` or a reboot. `CLAUDE_REMOTE_MAX_TIME` ([Configuration](Configuration)) sets a limit for every start without `--for`; the maximum is `365d`.
+
+The limit is a date: a restart or a reboot does not extend it. At that date every session ends, without waiting for work in progress. The sessions receive a warning 30 and 10 minutes earlier.
+
+### Start at boot
+
+`autostart on` enables `claude-remote-boot.service`; every interactive root shell shows a red warning while it is on. At boot the unit:
+
+1. ends without starting Remote Control if the time limit has passed;
+2. waits up to 5 minutes for an answer of `api.anthropic.com`;
+3. starts Remote Control, with the time left if there is a limit;
+4. tries again after a minute if there is no answer or Remote Control ends within a minute, up to 10 starts in an hour.
+
+After the boot phase nothing restarts a Remote Control that ends.
+
+### Operator password
+
+`password set` asks for the password in the terminal and stores its scrypt hash in `/var/lib/claude-remote/operator-password`. Without that file no password is asked.
+
+| Command | Password | Inside Claude Code |
+|---|---|---|
+| `start`, `restart` | asked | refused |
+| `limit <time>`, `limit off` | asked | refused |
+| `autostart on` | asked | refused |
+| `autostart off` | not asked | refused |
+| `password set`, `password remove` | asked, if one is set | refused |
+| `stop` | not asked | allowed |
+| `limit`, `autostart`, `password` without argument, `status` | not asked | allowed |
+
+The start at boot does not ask for the password.
+
+### Confirmation of agent commands
+
+In the sessions of Claude Code as `root`, `pin install`, `pin update`, `pin uninstall`, `qga-ps`, `qga-sh`, `nas-access run`, `nas-access api write` and `mail-relay test` need a confirmation of the operator. The runs of `claude-task` are excluded: they follow the list approved at registration.
+
+### Limits
+
+The agent runs as `root`: password, refusals and confirmations stop mistakes, not a deliberate bypass.
 
 ## claude-task
 
