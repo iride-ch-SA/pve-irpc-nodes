@@ -153,8 +153,17 @@ node, 2027-01-01, version 0.1.0: real installation, backup notifications deliver
 
 Version 0.2.0, 2027-01-01: 60 tests passed in a container. With a real Postfix in the container and the
 index removed, a message to `root` was deferred with "alias database unavailable"; after `postalias` and a
-queue flush it was delivered. Not yet tested: 0.2.0 on a node, with delivery through
-`proxmox-mail-forward`; Proxmox VE 8 and Backup Server 3 (inference, probability high:
+queue flush it was delivered.
+
+Reported from a Proxmox VE 9.3 node, 2027-01-01, version 0.2.0: after removing a manual `root:` alias and
+running `newaliases`, a message to `root` was delivered by `postfix/local` to
+`/usr/libexec/proxmox-mail-forward` (1.2.1); the notification system (built-in `default-matcher`, target
+`mail-to-root`) produced a second message, sent through the relay with `250 2.0.0`; queue empty
+afterwards; `mail-relay recipients` showed the Proxmox notifications. On a node without an IPv6 route
+Postfix first logs "Network is unreachable" for the IPv6 addresses of the relay, then delivers over
+IPv4: harmless.
+
+Not yet tested: the index built by `pin` on a node where it is missing; Proxmox VE 8 and Backup Server 3 (inference, probability high:
 the Postfix parameters used exist since Postfix 3.0, Debian 12 has 3.7).
 
 ## Rollback
